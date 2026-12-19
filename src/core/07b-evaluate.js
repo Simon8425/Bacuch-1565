@@ -225,6 +225,15 @@ vec3 sk_wax(vec3 P, vec3 N, vec3 V, float sun, float ao, float rough, float far_
   float NoL = dot(N, uSunDir); if (NoL > 0.0 && sun > 0.0) { vec3 H = normalize(V + uSunDir); float a = rough * rough; c += uSunColor * sun * NoL * min(sk_ggx(max(dot(N, H), 0.0), a) * sk_smith(NoV, NoL, a), 1.6) * sk_fresnel(vec3(0.04), max(dot(V, H), 0.0)) * K_waxSun; }
   return c * near_;
 }
+/* The gleam of a bush or a herb. Its leaves are turned every way about their twig, and the normal kept for them is mostly the round of the whole plant: asked with that, every leaf on top was the same
+   mirror held aslant to the sky, and the whole top of a bush lay under one pale glaze in sun and shade alike (owner, 19 December: "the reflection is covering all of them, not just some edges").
+   So: the leaves one sees face one a little more than the round says, which takes the glare of grazing light away; and only some of them, leaf-sized patches, catch the sun and the sky, the rest
+   stay green. From some steps on, where a leaf is finer than the eye, their mean is left: about half the old gleam */
+vec3 sk_waxLeaf(vec3 P, vec3 N, vec3 V, float sun, float ao, float rough, float far_){
+  float a = sin(P.x * 61.0 + 2.3 * sin(P.z * 47.0 + P.y * 29.0)) * sin(P.z * 59.0 + 1.9 * sin(P.y * 53.0 - P.x * 23.0)), b = sin(P.y * 43.0 + 2.0 * sin(P.x * 19.0 - P.z * 17.0)), n = 0.5 + 0.34 * a + 0.16 * b;
+  float few = mix(smoothstep(0.54, 0.80, n) * 2.0, 0.5, smoothstep(9.0, 28.0, far_));
+  return few <= 0.0 ? vec3(0.0) : sk_wax(P, normalize(N + V * 0.55), V, sun, ao, rough, far_) * few;
+}
 /* a gleam laid on a leaf: never much more than what the leaf gives anyway (top), part of its colour the leaf's own, and faint (into) where one looks towards the sun */
 vec3 sk_laid(vec3 lit, vec3 g, float top, float into, vec3 V){ const vec3 w = vec3(0.2126, 0.7152, 0.0722); float l0 = max(dot(lit, w), 1e-5), g0 = dot(g, w); g *= mix(1.0, into, smoothstep(0.05, 0.80, dot(-V, uSunDir))) / (1.0 + g0 / (l0 * top)); return lit + mix(g, dot(g, w) * lit / l0, 0.5); }
 /* Leaf lies over leaf. In a herb or a young bush, sun or not, one leaf stands in the light and the next behind it in its shade, and what the first lets through the second swallows. The map of shadows is too coarse for that from
@@ -283,6 +292,22 @@ vec3 sk_verdure(vec3 c, float sun, float k){
   /* and inside these bounds every plant may be as green as it likes */
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); vec3 in_ = vec3(clamp(c.r, c.g * mix(K_greenLow, 0.50, clamp(sun, 0.0, 1.0)), c.g * mix(K_greenHigh, 0.80, clamp(sun, 0.0, 1.0))), c.g, clamp(c.b, c.g * mix(K_greenShadeLow, 0.22, clamp(sun, 0.0, 1.0)), c.g * mix(K_greenShadeTop, K_greenBlue, clamp(sun, 0.0, 1.0))));      /* and shade may be bluer than light: on the owner's pictures the dark of a crown has nearly as much blue as green and its lit leaves a third. One hue for both made the wood one loud yellow green */ in_ *= l / max(dot(in_, vec3(0.2126, 0.7152, 0.0722)), 1e-6); return mix(c, in_, green * min(k * 1.6, 1.0));
 }
+/* Grass and grassy ground. The bounds above were measured on photographs, which are sRGB, and laid on linear light: their 85 red to 100 green in the sun
+   is 70 here, and the sun's hue (102 red, 66 at the least) gave every sunlit meadow the yellow green of lime. Grass has its own bounds, in linear light:
+   in the sun 40 to 62 red and 14 to 38 blue to 100 green, in the shade, where the light is the sky's, 30 to 52 and 24 to 58. Inside them the light decides.
+   The same bounds hold for herbs, bushes and the leaves of trees (owner, 19 December: the leaves were yellowish as the grass had been): one deep summer green for all that grows */
+vec3 sk_grassHue(vec3 c, float sun){
+  float green = smoothstep(1.0, 1.22, c.g / max(c.r, 1e-5)) * smoothstep(1.0, 1.4, c.g / max(c.b, 1e-5)); if (green <= 0.0) return c;
+  float s = clamp(sun, 0.0, 1.0); const vec3 w = vec3(0.2126, 0.7152, 0.0722); float l = dot(c, w);
+  /* (the highest red in the sun was 0.62: the screen's own curve lifts the red of a bright green, and leaves in full sun came out at 0.70 and more, yellow. 0.55 comes out at about 0.62) */
+  vec3 b = vec3(clamp(c.r, c.g * mix(0.30, 0.38, s), c.g * mix(0.46, 0.55, s)), c.g, clamp(c.b, c.g * mix(0.24, 0.14, s), c.g * mix(0.58, 0.36, s)));
+  b *= l / max(dot(b, w), 1e-6); return mix(c, b, green);
+}
+/* a gleam on a blade of grass: the skin of wax mirrors the sky and the sun in their own colour, which is what makes a meadow look silver and grey green from afar.
+   sk_laid gave half of it the green of the blade, and the meadow stayed one painted green */
+vec3 sk_laidOwn(vec3 lit, vec3 g, float top, float into, vec3 V){ const vec3 w = vec3(0.2126, 0.7152, 0.0722); float l0 = max(dot(lit, w), 1e-5), g0 = dot(g, w); return lit + g * mix(1.0, into, smoothstep(0.05, 0.80, dot(-V, uSunDir))) / (1.0 + g0 / (l0 * top)); }
+/* how much of the full sun a thing really got, read off its light: for the colour of leaves, whatever the maps said */
+float sk_sunShare(vec3 lit, vec3 albedo){ const vec3 w = vec3(0.2126, 0.7152, 0.0722); return smoothstep(0.10, 0.50, dot(lit, w) / max(dot(albedo, w), 0.012) * 3.1416 / max(dot(uSunColor, w), 1e-4)); }
 /* the sun's shadow as the sheet of its own has it (07, GLSL_SUN_OWN), or asked here and now */
 #ifdef SUN_OWN
 #define SUN_HERE 0.0
@@ -324,7 +349,7 @@ vec3 evaluateLighting(SKMatter m){
       if (uShow == 0) lit += warm_;
       return sk_checked(sk_fog(lit, s.P), 95, s.P); }
     float far_c = K_crownFarOn * smoothstep(36.0, 50.0, dist); vec3 far_l = far_c > 0.0 ? tr_crownFar(s.P, s.N, V, s.albedo, s.ao, own, m.needle) : vec3(0.0);
-    if (far_c >= 1.0) { sk_terms |= 127; return sk_checked(sk_fog(far_l, s.P), 127, s.P); }
+    if (far_c >= 1.0) { sk_terms |= 127; if (uShow == 0) far_l = sk_grassHue(far_l, sk_sunShare(far_l, s.albedo)); return sk_checked(sk_fog(far_l, s.P), 127, s.P); }
     float shadow = kind == 22 ? tr_deep(s.P, 2.4) * (0.28 + 0.54 * smoothstep(0.12, 0.62, s.ao))
                               : dist < 7.0 ? -1.0 : tr_deep(s.P, mix(3.2, 3.6, m.needle));
     float vis = kind == 22 ? mix(clamp(s.ao + 0.55 * sqrt(s.ao) * (dot(s.N, uSunDir) - 0.4 * s.N.y), 0.0, 1.0), own, smoothstep(30.0, 80.0, dist)) : own;
@@ -342,7 +367,7 @@ vec3 evaluateLighting(SKMatter m){
       if (m.needle > 0.5) { float q_ = dot(lit, vec3(0.2126, 0.7152, 0.0722)); vec3 n_ = vec3(max(lit.r, lit.g * K_needleRed), lit.g, clamp(lit.b, lit.g * mix(mix(0.54, 0.36, K_crownPaint), 0.40, clamp(sunny_ * 1.3, 0.0, 1.0)), lit.g * mix(mix(0.76, 0.50, K_crownPaint), 0.52, clamp(sunny_ * 1.3, 0.0, 1.0)))); lit = n_ * q_ / max(dot(n_, vec3(0.2126, 0.7152, 0.0722)), 1e-6); } }
     if (uOccOn > 0.5 && uShow == 0) lit += s.albedo * sk_underLeaves(s.P, s.N, 0.30 + 0.70 * s.ao, shadow * vis, 1.0) * K_crownUnder * (1.0 - 0.6 * m.needle) * mix(1.0, 0.45, smoothstep(10.0, 34.0, dist)) * (1.0 - smoothstep(60.0, 140.0, dist));      /* the farther rows stand darker, one behind the other: that is the depth of a wood */
     if (kind != 22) lit = sk_oneShade(lit, s.albedo, s.P, shadow * vis, dist);
-    if (uShow == 0 && kind != 22) lit = sk_laid(lit, sk_wax(s.P, dot(s.N, V) < 0.0 ? -s.N : s.N, V, shadow * vis, s.ao, m.needle > 0.5 ? 0.55 : 0.42, dist) * (m.needle > 0.5 ? 0.35 : 1.0), 1.1, 0.35, V);
+    if (uShow == 0 && kind != 22) lit = sk_laid(lit, sk_waxLeaf(s.P, dot(s.N, V) < 0.0 ? -s.N : s.N, V, shadow * vis, s.ao, m.needle > 0.5 ? 0.55 : 0.42, dist) * (m.needle > 0.5 ? 0.35 : 1.0), 0.7, 0.35, V);      /* and never more than 0.7 of what the leaf gives (1.1: a bush in the sun was twice as light on top, and pale) */
     vec3 gleam_ = vec3(0.0);
     /* the whole sky stands over a wood, not only the sun: what lies high in a crown and looks up is lit by it, in the sun's lee as well */
     if (uShow == 0 && uOccOn > 0.5) { vec4 o_ = sk_occ(s.P.xz); float high_ = mix(1.0, smoothstep(0.15, 0.95, (s.P.y - o_.a) / max(o_.b, 4.0)), smoothstep(0.05, 0.4, o_.r)), out_ = 1.0 - 0.85 * sk_inWood(uCamPos.xz);
@@ -351,11 +376,12 @@ vec3 evaluateLighting(SKMatter m){
     /* a bush in the open, close by and in full sun: a greyed olive, as light as the grass beside it and no lighter */
     if (uShow == 0 && afield_ > 0.0 && m.needle < 0.5) { float k_ = afield_ * (1.0 - sk_inWood(uCamPos.xz)) * (1.0 - smoothstep(60.0, 160.0, dist)), l_ = dot(lit, vec3(0.2126, 0.7152, 0.0722)); bushy_ = k_; lit *= mix(1.0, 1.0 / (1.0 + K_bushTop * l_), k_); }
     if (uShow == 0) { float q_ = dot(lit, vec3(0.2126, 0.7152, 0.0722)); { float s_ = clamp(sunny_ * 1.3, 0.0, 1.0); float by_ = 1.0 - smoothstep(60.0, 190.0, dist); lit.b = min(lit.b, lit.g * mix(mix(K_greenShadeTop, K_leafShadeB, by_), mix(0.56, K_greenBlue, by_), s_)); lit.r = min(lit.r, lit.g * mix(1.2, mix(K_leafShadeR, 1.2, s_), by_)); lit.r = max(lit.r, lit.g * mix(K_greenLow, mix(K_leafSunR - 0.12, K_leafSunR, by_ * (1.0 - m.needle)), s_)); } lit *= q_ / max(dot(lit, vec3(0.2126, 0.7152, 0.0722)), 1e-6); }      /* no bush is teal, whatever sky lies on it */
-    if (bushy_ > 0.0) { float l_ = dot(lit, vec3(0.2126, 0.7152, 0.0722)); lit = mix(lit, vec3(l_), K_bushGrey * bushy_); }
+    if (bushy_ > 0.0) { float l_ = dot(lit, vec3(0.2126, 0.7152, 0.0722)); lit = mix(lit, l_ * vec3(0.60, 1.10, 0.52), K_bushGrey * bushy_); }      /* towards a dull green: towards plain grey its red rose and every bush in the open was a pale olive */
     /* laid on last: a gleam has the colour of the light. It lies on the leaves, it does not bleach them: never much more than what the crown gives anyway, half of its colour the leaf's own,
        and faint where one looks towards the sun, for there the light comes through the leaves and not off them (a whole edge of the wood stood there as if it were in white blossom) */
     if (uShow == 0) lit = sk_laid(lit, gleam_, 0.60, K_gleamInto, V);
     lit = mix(lit, far_l, far_c);
+    if (uShow == 0) lit = sk_grassHue(lit, sk_sunShare(lit, s.albedo));      /* last of all the bounds of a living green (above): the rules before them asked of a sunlit leaf at least 86 red to 100 green, in linear light a yellow green */
     sk_terms |= 2; return sk_checked(sk_fog(lit, s.P), 127, s.P);
   }
 #endif
@@ -420,7 +446,7 @@ vec3 evaluateLighting(SKMatter m){
   if (kind == 4 && uSwap != 16) s.ao = mix(0.34, 1.0, s.ao);      /* between blades it is dim, not black: light goes through them and on */
   /* Near by each blade is for itself: it stands in the sun or in the shadow of the blade before it, and there is little between the two. That hard change from
      bright to dark, blade by blade, is what makes a meadow deep; a shade spread evenly over all of it makes a carpet */
-  if (kind == 4) { float crisp_ = sk_grassNear(dist); shadow = mix(shadow * mix(K_tuftSoft, 1.0, smoothstep(0.3, 0.72, s.ao)), smoothstep(0.16, 0.74, shadow), crisp_); s.ao *= mix(1.0, mix(mix(0.62, 0.40, crisp_), 1.0, smoothstep(0.05, 0.7, shadow * own)), 0.9); } else if (kind == 8 || kind == 9) shadow *= mix(0.3, 1.0, smoothstep(0.1, 0.75, s.ao));
+  if (kind == 4) { float crisp_ = sk_grassNear(dist); shadow = mix(shadow * mix(K_tuftSoft, 1.0, smoothstep(0.3, 0.72, s.ao)), smoothstep(0.16, 0.74, shadow), crisp_); s.ao *= mix(1.0, mix(mix(0.62, 0.40, crisp_), 1.0, smoothstep(0.05, 0.7, shadow * own)), 0.9); }      /* in the shade no lit blades throw light into the stand: a little less of it there, the floors are low enough now */ else if (kind == 8 || kind == 9) shadow *= mix(0.3, 1.0, smoothstep(0.1, 0.75, s.ao));
   shadow *= own * lee_; colour = s.albedo;
   /* Light scattered between neighbouring leaves. */
   if (uShow == 0 && (kind == 8 || kind == 9)) { float over_ = sk_leafOver(s.P, s.ao, dist); shadow *= mix(1.0, mix(0.22, 1.0, over_), smoothstep(3.0, 9.0, dist)); sk_glow = 0.45 * mix(1.0, over_, 0.6); }
@@ -478,11 +504,11 @@ vec3 evaluateLighting(SKMatter m){
   if (uShow == 0 && (kind == 2 || kind == 3 || kind == 5 || kind == 12) && uOccOn > 0.5) lit.g = mix(lit.g, max(lit.g, lit.r * K_shadeRust), 0.9 * sk_inWood(s.P.xz) * (1.0 - min(shadow, 1.0)));      /* green first, then blue: blue alone turned the shade on the litter purple */
   if (uShow == 0 && (kind == 2 || kind == 3 || kind == 5 || kind == 12) && uOccOn > 0.5) lit.b = mix(lit.b, max(lit.b, lit.g * K_shadeCool), 0.92 * sk_inWood(s.P.xz) * (1.0 - min(shadow, 1.0)) * smoothstep(1.04, 0.96, lit.g / max(lit.r, 1e-5)));
   if (uShow == 0 && sk_tawny > 0.0) lit = sk_deepBrown(lit, s.albedo, sk_tawny, shadow);
-  if (uShow == 0 && kind != 0 && kind != 7 && kind != 12 && kind != 13) lit = sk_verdure(lit, shadow * 1.3, kind == 4 ? 0.50 : kind < 8 ? 0.40 : 0.72);
+  if (uShow == 0 && kind != 0 && kind != 7 && kind != 12 && kind != 13) lit = kind == 3 || kind == 4 ? mix(sk_verdure(lit, shadow * 1.3, kind == 4 ? 0.50 : 0.40), sk_grassHue(lit, shadow * 1.3), 0.35) : sk_grassHue(lit, shadow * 1.3);      /* herbs, ferns and young trees in the deep green; grass and grassy ground a third of the way towards it, over their own bounds */
   if (uShow == 0 && (kind == 1 || kind == 2) && true_ > 0.0) lit += s.albedo * sk_spotWarm(s.P, s.N, s.ao, shadow);
   if (uShow == 0 && (kind == 12 || kind == 2) && uOccOn > 0.5) lit *= sk_stemRound(s.P, s.N, shadow);
   if (kind == 1 || kind == 4 || kind >= 10) lit = sk_oneShade(lit, colour, s.P, shadow, dist);      /* a stone in the shade too: pale as it is, it stood there like a lamp */
-  if (uShow == 0 && (kind == 4 || kind == 10 || kind == 11 || kind == 14) && s.thin > 0.02) lit = sk_laid(lit, sk_wax(s.P, dot(s.N, V) < 0.0 ? -s.N : s.N, V, shadow, s.ao * s.ao * sk_screenAO(s.P), kind == 11 ? 0.52 : 0.60, dist) * vec3(0.94, 1.0, 0.84) * (kind == 11 ? 0.42 : 0.45) * min(sk_skyShade, 1.0), 0.8, 0.35, V);      /* low down, leaf over leaf, most of what one mirrors is the back of the next */
+  if (uShow == 0 && (kind == 4 || kind == 10 || kind == 11 || kind == 14) && s.thin > 0.02) { vec3 g_ = (kind == 4 ? sk_wax(s.P, dot(s.N, V) < 0.0 ? -s.N : s.N, V, shadow, s.ao * s.ao * sk_screenAO(s.P), 0.60, dist) : sk_waxLeaf(s.P, dot(s.N, V) < 0.0 ? -s.N : s.N, V, shadow, s.ao * s.ao * sk_screenAO(s.P), kind == 11 ? 0.52 : 0.60, dist)) * vec3(0.94, 1.0, 0.84) * (kind == 11 ? 0.42 : 0.45) * min(sk_skyShade, 1.0); lit = sk_laid(lit, g_, 0.8, 0.35, V); }      /* low down, leaf over leaf, most of what one mirrors is the back of the next */
   return sk_checked(sk_fog(lit, s.P), s.thin > 0.0 ? 127 : 95, s.P);
 #endif
 }`;

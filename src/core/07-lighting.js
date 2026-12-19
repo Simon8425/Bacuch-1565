@@ -53,14 +53,16 @@ uniform vec3 uWind;       /* x,z direction * strength, y gustiness */`;
   SK.GLSL_GREENS = `
 vec3 sk_leaf(vec3 a, float keep){ float l = dot(a, vec3(0.3, 0.6, 0.1)); return mix(l * vec3(0.84, 1.09, 0.72), a, keep); }
 /* Summer green, measured: a leaf gives back twice as much green light as red, and a quarter as much blue (sRGB 70 95 45). What grows is
-   drawn to that and keeps a share of its own way off it; straw, earth, bark and flowers, where red is no less than green, are left alone */
+   drawn to that and keeps a share of its own way off it; straw, earth, bark and flowers, where red is no less than green, are left alone.
+   The paint is linear light, the photograph was not: its 74 red and 47 blue to 100 green are 51 and 19 here. Taken as they stood (70 and 31),
+   every green came out a pale yellow green, lime. The aim lies between the two: 60 and 28, a fuller summer green */
 vec3 sk_summer(vec3 a, vec2 to, float keep){
   float g = max(a.g, 1e-4), r_ = a.r / g, b_ = a.b / g, l = dot(a, vec3(0.3, 0.6, 0.1)), is = (1.0 - smoothstep(0.96, 1.10, r_)) * (1.0 - smoothstep(0.75, 1.0, b_));
   vec3 h = vec3(to.x + (r_ - 0.82) * keep, 1.0, max(to.y + (b_ - 0.34) * keep, 0.08)); return mix(a, h * l / dot(h, vec3(0.3, 0.6, 0.1)), is);
 }
 vec3 sk_green(vec3 a, float keep){
   float l = dot(a, vec3(0.3, 0.6, 0.1)), is = smoothstep(0.0, 0.1, (a.g - a.r) / max(a.g, 1e-4));
-  return sk_summer(mix(a, mix(l * vec3(0.88, 1.09, 0.62), a, keep) * vec3(0.80, 0.79, 0.82), is), vec2(0.70, 0.31), 0.40);
+  return sk_summer(mix(a, mix(l * vec3(0.88, 1.09, 0.62), a, keep) * vec3(0.80, 0.79, 0.82), is), vec2(0.60, 0.28), 0.40);
 }`;
   SK.GLSL_PLATES = `
 layout(location = 0) out vec4 g0; layout(location = 1) out vec4 g1; layout(location = 2) out vec4 g2;
@@ -562,7 +564,8 @@ vec3 sk_surfaceShadowed(SKSurface s, float shadow){
   float leafy = smoothstep(0.02, 0.2, s.thin);
   float creases = mix(1.0, sk_screenAO(s.P), sk_creaseAmount * (1.0 - 0.2 * clamp(s.thin, 0.0, 1.0))); if (s.thin <= 0.02 && uOccOn > 0.5) creases = pow(creases, mix(1.0, 1.4, sk_inWood(s.P.xz)));      /* where one thing stands on another it is dark: foot of a stem, underside of a log */
   /* Grass in the shade of open land. What a blade hides of the sky from its neighbours was counted by the tuft, by the picture and by the map from above, one upon the other, and blades in the shade went black. Light goes through them and from one to the next: none is ever quite without */
-  float blade_ = smoothstep(0.03, 0.12, s.thin) * sk_openLand(s.P.xz); float down_ = 1.0 - s.ao; if (blade_ > 0.0) { s.ao = mix(s.ao, mix(K_bladeLeast, 1.0, s.ao), blade_); creases = mix(creases, mix(K_bladeLeast, 1.0, creases), blade_); }
+  float blade_ = smoothstep(0.03, 0.12, s.thin) * sk_openLand(s.P.xz); float down_ = 1.0 - s.ao; float lift_ = blade_ * (sk_kind == 10 || sk_kind == 11 || sk_kind == 14 ? 0.0 : 1.0);      /* Leaves of herbs, ferns and bushes have no floor of sky and no third more light in the shade: with them the heart of a plant was as light as its rim, and it stood flat. The sun still dies away down between them (bladeDepth) */
+  if (lift_ > 0.0) { s.ao = mix(s.ao, mix(K_bladeLeast, 1.0, s.ao), lift_); creases = mix(creases, mix(K_bladeLeast, 1.0, creases), lift_); }
   vec3 shine_ = vec3(0.0);
 #ifdef NO_ROOMS
 #else
@@ -604,7 +607,7 @@ vec3 sk_surfaceShadowed(SKSurface s, float shadow){
   if (uShow >= 40) { vec3 at_ = s.P + s.Ng * 0.62 + vec3(0.0, 0.2, 0.0), L_ = vec3(0.2126, 0.7152, 0.0722); float all_ = dot(sk_openLight(at_, s.N), L_);      /* for proofs: every measure of the shade alone (tools/look/tiene.py) */
     return vec3(uShow == 40 ? dot(sk_ambient(sk_world(at_), at_, s.N), L_) / max(all_, 1e-5) : uShow == 41 ? sk_open : uShow == 42 ? s.ao : uShow == 43 ? creases : uShow == 44 ? sk_solid : uShow == 45 ? sk_skyShade : uShow == 46 ? sk_foot : uShow == 47 ? dot(diffuse, L_) / max(all_, 1e-5) : sk_valley(s.P)); }
   if (K_deepShade > 0.0) { float hole_ = mix(min(min(s.ao, creases), min(sk_foot, 1.0)), s.ao * creases * min(sk_foot, 1.0), uSwap == 40 ? 1.0 : max(under_, 1.0 - sk_openLand(s.P.xz))), deep_ = smoothstep(0.02, 0.46, hole_); vec3 hue_ = diffuseColor / max(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), 1e-3); float much_ = K_deepShade * roofed; diffuse *= mix(vec3(1.0), pow(vec3(deep_ * 0.94 + 0.06), 1.35 - 0.45 * hue_), much_); specular *= mix(1.0, deep_, K_deepShade); }
-  diffuse *= mix(mix(sk_skyShade, max(sk_skyShade, K_bladeLeast), blade_) * mix(K_openShade, K_woodShade, under_) * mix(1.0, K_bladeShade, blade_), 1.0, in_); specular *= mix(sk_skyShade, 1.0, in_);
+  diffuse *= mix(mix(sk_skyShade, max(sk_skyShade, K_bladeLeast), lift_) * mix(K_openShade, K_woodShade, under_) * mix(1.0, K_bladeShade, lift_), 1.0, in_); specular *= mix(sk_skyShade, 1.0, in_);
   /* A house in its own shade. Six measures of the same corner were multiplied on it: every crack in a board and every joint went black beside pale grain, and the wall fell to pieces. On pictures of the game held up by the owner
      fine things in the shade stand 2 to 4 of L* apart, here it was 9. So: the darkest of the three looks counts, once; and what is thrown about in a crack fills it, so the drawing of the wood is held closer together than in the sun */
   if (sk_house > 0.0 && roofed > 0.0) { float one_ = mix(1.0, min(s.ao, creases), K_houseCorner) * mix(1.0, min(sk_skyShade, 1.0), K_houseEave), y_ = dot(diffuseColor, vec3(0.2126, 0.7152, 0.0722)); vec3 soft_ = walled_ * sk_creased(one_, diffuseColor) * mix(sk_solid, 1.0, 0.45) * K_houseShade * pow(clamp(y_ / 0.15, 0.06, 6.0), sk_kind <= 2 ? -K_houseSoft : -0.5 * K_houseSoft); /* beside the sun the shade on a pale wall is blue, for only the sky looks at it: measured on one wall of the game half in the sun, L* 61 and b* +2 against 37 and -6 */
@@ -695,7 +698,7 @@ vec3 sk_surface(SKSurface s){
 /* the leaves of trees and shrubs: a greyed olive, far duller than grass. Measured on the
    reference crowns: in the sun 104 113 95, in their own shade 37 45 35 */
 ${SK.GLSL_GREENS}
-void sk_among(inout SKSurface s, float shadow){ float in_ = 1.0 - s.ao * mix(0.55, 1.0, min(shadow, 1.0)); s.albedo *= mix(vec3(1.0), vec3(0.94, 1.0, 0.66), in_ * smoothstep(0.02, 0.12, s.thin + 0.04)); s.ao = mix(s.ao, s.ao * s.ao, 0.15); }
+void sk_among(inout SKSurface s, float shadow){ float in_ = 1.0 - s.ao * mix(0.55, 1.0, min(shadow, 1.0)); s.albedo *= mix(vec3(1.0), vec3(0.94, 1.0, 0.66), in_ * smoothstep(0.02, 0.12, s.thin + 0.04));      /* deep in a sward light has gone from blade to blade: each one keeps back red as well as blue, so it is a deeper green there, not a yellower one */ s.ao = mix(s.ao, s.ao * s.ao, 0.15); }
 /* The air out to ${SK.AIR_FAR} metres is worked out by itself (09a); here only the kilometres beyond it: dust and damp that
    thin out with height, and the air's own blue. It takes the colour of the sky behind it, for that is what it is */
 /* the colour of lit and of shaded air, by which way one looks; the same in a wood as over a field */

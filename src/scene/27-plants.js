@@ -975,7 +975,7 @@ void main(){
   s.Ng = vec3(0.0, 1.0, 0.0);
   /* leaves are a duller green than one remembers; petals keep their colour */
   if (vKind != 13 && albedo.g > albedo.r && albedo.g > albedo.b) {
-    albedo = (vKind == 9 || vKind == 10 ? mix(dot(albedo, vec3(0.3, 0.6, 0.1)) * vec3(0.66, 1.15, 0.38), albedo, 0.3) * (0.42 + 0.62 * n2(vPos.xz * 23.0 + vPos.y * 19.0) * (0.6 + 0.8 * n2(vPos.xz * 1.7 + 3.0))) : sk_green(albedo, 0.62)) * (vKind == 7 ? 0.78 : 0.9); s.thin *= 0.8;
+    albedo = (vKind == 9 || vKind == 10 ? mix(dot(albedo, vec3(0.3, 0.6, 0.1)) * vec3(0.52, 1.14, 0.28), albedo, 0.3) * (0.42 + 0.62 * n2(vPos.xz * 23.0 + vPos.y * 19.0) * (0.6 + 0.8 * n2(vPos.xz * 1.7 + 3.0))) : sk_green(albedo, 0.62)) * (vKind == 7 ? 0.78 : 0.9); s.thin *= 0.8;
     /* young leaves are paler, never lit from inside */
     albedo *= 0.075 / (0.075 + max(dot(albedo, vec3(0.3, 0.6, 0.1)) - 0.04, 0.0));
   } else if ((vKind == 9 || vKind == 10) && albedo.b > albedo.g * 0.85 && albedo.r > 0.1) albedo = mix(vec3(dot(albedo, vec3(0.3, 0.6, 0.1))) * vec3(1.02, 1.0, 0.97), albedo, 0.22);
