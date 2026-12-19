@@ -525,7 +525,7 @@ void main(){
       let p = passed.get(c); if (p && p.to >= k) return p; const from = p ? p.to : 0; if (asked > 60000 || (cfg.thin && !cfg.thin[c])) return null; asked += k - from; if (!p) { if (passed.size > 9000) passed.clear(); passed.set(c, (p = { to: 0, ids: [] })); }
       sieve(x, z, from, k, p.ids); p.to = k; return p;
     };
-    const min = [0, 0, 0], max = [0, 0, 0], sunSix = SK.m4.sixPlanes();
+    const min = [0, 0, 0], max = [0, 0, 0], sunSix = SK.m4.sixPlanes(), mapSix = SK.m4.sixPlanes(), inMap = new Float32Array(MAXCELLS * 4);
     /* LOD of each cell as last drawn for the eye. It changes only 8 % past the line, so a cell on the line does not flick back and forth, and the sun is given the very same one */
     const lodKept = new Map(), lowSun = SK.PROFILE.key !== 'ultra';
     let packed = 0, packedSun = 0;
@@ -628,18 +628,26 @@ void main(){
         if (!sun) program.set('uDebug', probe === 'flat' ? 1 : 0);
         if (probe === 'vertex') gl.enable(gl.RASTERIZER_DISCARD);
         gl.bindBuffer(gl.ARRAY_BUFFER, cellBuffer);
-        gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, n * 4), gl.STREAM_DRAW);
+        /* The blades seen from the sun are worked out once for all the maps, every cell to 34 m all round. Into one map go only the cells it holds: the finest is some
+           metres across, and three cells in four were drawn into it to be thrown away after every corner of every blade had been reckoned. The same blades, the same shade */
+        let src = data, cut = false;
+        if (sun && baked) { const M = SK.GROUND.MAP; SK.m4.frustum(sun, mapSix); let m = 0; cut = true;
+          for (const l of lists) { l.cf = m; for (let i = l.first, e = l.first + l.n; i < e; i++) { const x = data[i * 4], z = data[i * 4 + 1], c = Math.round((z - M.z0) / CELL) * cells.nx + Math.round((x - M.x0) / CELL);
+            min[0] = x - 0.7; min[1] = cells.lo[c] - 0.15; min[2] = z - 0.7; max[0] = x + CELL + 0.7; max[1] = cells.hi[c] + cfg.tall; max[2] = z + CELL + 0.7;
+            if (!SK.m4.visible(mapSix, min, max)) continue; inMap[m * 4] = x; inMap[m * 4 + 1] = z; inMap[m * 4 + 2] = data[i * 4 + 2]; inMap[m * 4 + 3] = data[i * 4 + 3]; m++; } l.cn = m - l.cf; }
+          src = inMap; if (!m) { if (probe === 'vertex') gl.disable(gl.RASTERIZER_DISCARD); gl.bindVertexArray(null); if (baked) for (let i = 0; i < 4; i++) { gl.activeTexture(gl.TEXTURE11 + i); gl.bindTexture(gl.TEXTURE_2D, null); } G.unbind(gl); return; } }
+        gl.bufferData(gl.ARRAY_BUFFER, src.subarray(0, (cut ? lists.reduce((a, l) => a + l.cn, 0) : n) * 4), gl.STREAM_DRAW);
         for (const l of lists) {
-          if (!l.n) continue;
+          const first_ = cut ? l.cf : l.first, count_ = cut ? l.cn : l.n; if (!count_) continue;
           const g = geos[l.lod];
           gl.bindVertexArray(baked ? g.big : g.vao);
           gl.bindBuffer(gl.ARRAY_BUFFER, cellBuffer);
-          gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 16, l.first * 16);
+          gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 16, first_ * 16);
           if (!baked) gl.vertexAttribDivisor(1, l.k);
           if (!sun) program.set('uTaps', l.lod < 1 ? 4 : 2);
-          if (baked) gl.drawElementsInstanced(gl.TRIANGLES, g.count * l.k, gl.UNSIGNED_INT, 0, l.n);
+          if (baked) gl.drawElementsInstanced(gl.TRIANGLES, g.count * l.k, gl.UNSIGNED_INT, 0, count_);
           else gl.drawElementsInstanced(gl.TRIANGLES, g.count, gl.UNSIGNED_SHORT, 0, l.k * l.n);
-          if (sun) { engine.stats.shadowCalls++; engine.stats.shadowTriangles += (g.count / 3) * l.k * l.n; continue; }
+          if (sun) { engine.stats.shadowCalls++; engine.stats.shadowTriangles += (g.count / 3) * l.k * count_; continue; }
           engine.stats.drawCalls++;
           engine.stats.triangles += (g.count / 3) * l.k * l.n;
           if (this.tally) { const q = this.tally; q.tris += (g.count / 3) * l.k * l.n; q.blades += l.k * l.n; q.draws++; q.lod[l.lod] += l.k * l.n; q.cells[l.lod] += l.n; }
