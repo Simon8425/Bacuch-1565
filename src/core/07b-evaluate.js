@@ -19,55 +19,48 @@ void tr_body(vec3 p, vec3 sun, vec4 egg, float ao, out vec3 n, out float open, o
   open = clamp((0.16 + 0.84 * smoothstep(0.35, 1.0, l)) * (0.40 + 0.60 * smoothstep(-0.9, 0.8, o.y)) * grain, 0.006, 1.0);
 }`;
   SK.GLSL_LEAF_LIGHT = `
-/* twig on twig: the crown's own small shadows, which give it its dark gaps even with the sun at one's back */
-float tr_own(vec3 P){ float d = length(P - uCamPos); return d > 260.0 ? 0.5 : mix(sk_shadowFast(P + uSunDir * (0.22 + min(d, 130.0) * 0.006)), 0.5, smoothstep(150.0, 260.0, d));      /* a crown two fields away has its dark heart too */ }
-float tr_leafShadow(vec3 P){
-  vec3 side = normalize(cross(uSunDir, vec3(0.0, 1.0, 0.0))), up = cross(side, uSunDir); float w = 0.06 + 0.3 * smoothstep(14.0, 70.0, length(P - uCamPos));
-  return (sk_shadowFast(P + side * w) + sk_shadowFast(P - side * w * 0.6 + up * w * 0.8) + sk_shadowFast(P - side * w * 0.4 - up * w)) / 3.0;
-}
-/* How deep in leaves this one hangs, towards the sun: the map of shadows knows where the light first met something.
-   1 where nothing stands before it, half behind two hands' breadth of twigs, nothing in the heart of the crown */
-/* The shade of leaves, for a knee-high bush as for an oak: how many metres of crown the sun has come through to this leaf,
-   and what is left of it after that. The rim stands in the sun, a hand deeper it is half, the heart is dark. Whatever else
-   stands before the sun, a house or the next tree, is many metres off and leaves nothing */
-/* chance tied to the leaf itself: tied to the screen and thrown anew with every picture, the shade in the crowns flickered as one walked */
-float tr_place(vec3 P){ float size = 0.07 * exp2(floor(log2(max(length(P - uCamPos) * 0.12, 1.0)))); vec3 k = fract(floor(P / size) * vec3(0.1031, 0.1030, 0.0973)); k += dot(k, k.yxz + 33.33); return fract((k.x + k.y) * k.z); }
-float tr_behind = 0.0;      /* the one sharp look tr_deep took last: how far behind the first leaf this one hangs, in metres */
+/* Average transmittance over a spray, with an extra depth sample on the leaf itself.
+   The shadow map stores the first blocker in sun space. Bias in proportion to its
+   texel size, independent of how far the eye is from the leaf. */
 float tr_deep(vec3 P, float thick){
   ${SK.PERF && SK.PERF.flatCrownShadow ? 'return 1.0;' : ''}
   vec3 q; int c = sk_sheet(P, 0.3, q); if (c > 3) return sk_farSun(P + uSunDir * 1.5) * 0.7;
-  float size = uShadowSize[c], over = 0.5 / size, ref = uShadowAt[c].z - q.z, w = max(0.045, size / 1500.0), sum = 0.0, dice = tr_place(P) * 6.2831853; vec2 uv = (q.xy - uShadowAt[c].xy) * over + 0.5;
-  float off_ = length(P - uCamPos); int looks_ = off_ < 36.0 ? 6 : off_ < 90.0 ? 4 : 3;      /* many where single leaves are seen, few where the round of the crown says the rest */
-  /* Twenty steps off and more a single leaf is finer than a pixel, and so is its shade: what the eye sees there is how deep in the crown a whole spray hangs. Asked leaf by leaf, the answer was a noise of light
-     and dark with no sunny side and no shaded one; asked over half a step of crown it is a mass of light beside a mass of dark */
-  w = max(w, K_crownMass * max(off_ - 14.0, 0.0));
-  /* But a lit bough is no lamp: of its leaves every other one hangs in the shade of the one before it. The broad looks say where the crown is light and where dark, a single sharp one says which leaf of it is */
-  float leaf_ = 1.0; if (K_crownLeaf > 0.0 && thick > 2.0 && off_ > 10.0) { vec2 j_ = vec2(cos(dice), sin(dice)) * max(size / 2600.0, off_ * 0.00035); float behind = tr_behind = max(ref - textureLod(uShadowZ, vec3(uv + j_ * over, uShadowLayer[c]), 0.0).r * uShadowSpan[c] - 0.05 - size * 0.0012, 0.0); leaf_ = mix(1.0, 0.16 + 1.04 * exp(-behind * 5.0), K_crownLeaf * smoothstep(10.0, 22.0, off_)); }
-  if (K_poolTear > 0.0 && off_ > 8.0) uv += sk_bough(P) * 2.6 * K_poolTear * smoothstep(8.0, 22.0, off_) * sk_trueWood(P.xz) * over;      /* no straight rim of a shaft on a crown (06a, sk_bough) */
-  vec2 ray_ = vec2(cos(dice), sin(dice)); const mat2 gold_ = mat2(-0.7373688, 0.6754903, -0.6754903, -0.7373688);      /* on by the golden angle each time */
-  for (int i = 0; i < looks_; i++, ray_ = gold_ * ray_) { float l = w * sqrt((float(i) + 0.5) / float(looks_)); sum += exp(-max(ref - textureLod(uShadowZ, vec3(uv + ray_ * l * over, uShadowLayer[c]), 0.0).r * uShadowSpan[c] - 0.04 - size * 0.0016, 0.0) * thick); }
-  return sum / float(looks_) * leaf_;
-}
-float tr_glow(vec3 P, float vis){
-  if (K_crownLeaf > 0.0 && length(P - uCamPos) > 11.0) return exp(-tr_behind * 2.4);      /* asked a moment ago and a hand aside: the same answer, and three looks at the map saved for every leaf from ten steps on */
-  ${SK.PERF && SK.PERF.flatCrownShadow ? 'return vis;' : ''}
-  vec3 q; int c = sk_sheet(P, 0.3, q); if (c > 2) return vis * vis;
-  float size = uShadowSize[c], over = 0.5 / size, ref = uShadowAt[c].z - q.z, w = max(0.035, size / 2048.0), sum = 0.0; vec2 uv = (q.xy - uShadowAt[c].xy) * over + 0.5;
-  for (int i = 0; i < 3; i++) { vec2 o = i == 0 ? vec2(1.0, 0.0) : i == 1 ? vec2(-0.5, 0.87) : vec2(-0.5, -0.87); sum += exp(-max(ref - textureLod(uShadowZ, vec3(uv + o * w * over, uShadowLayer[c]), 0.0).r * uShadowSpan[c] - 0.05 - size * 0.0015, 0.0) * 2.4); }
-  return sum / 3.0;
+  float size = uShadowSize[c], over = 0.5 / size, texel = 2.0 * size / float(textureSize(uShadowZ, 0).x);
+  vec2 uv = (q.xy - uShadowAt[c].xy) * over + 0.5;
+  float ref = uShadowAt[c].z - q.z - K_leafSkin - 1.5 * texel;
+  float off_ = length(P - uCamPos), w = max(max(0.045, texel), K_crownMass * max(off_ - 14.0, 0.0));
+  int looks_ = off_ < 36.0 ? 6 : off_ < 90.0 ? 4 : 3;
+  float sum = 0.0;
+  vec2 ray_ = vec2(1.0, 0.0);
+  const mat2 gold_ = mat2(-0.7373688, 0.6754903, -0.6754903, -0.7373688);
+  for (int i = 0; i < looks_; i++, ray_ = gold_ * ray_) {
+    float l = w * sqrt((float(i) + 0.5) / float(looks_));
+    float depth = textureLod(uShadowZ, vec3(uv + ray_ * l * over, uShadowLayer[c]), 0.0).r * uShadowSpan[c];
+    sum += exp(-max(ref - depth, 0.0) * thick);
+  }
+  float light = sum / float(looks_);
+  if (K_crownLeaf > 0.0 && thick > 2.0) {
+    float depth = textureLod(uShadowZ, vec3(uv, uShadowLayer[c]), 0.0).r * uShadowSpan[c];
+    float centre = exp(-max(ref - depth, 0.0) * thick);
+    light = mix(light, centre, K_crownLeaf * (1.0 - smoothstep(12.0, 50.0, off_)));
+  }
+  return light;
 }
 /* A crown is a cloud of leaves. vis says how much sun comes through it to this twig, ao how much sky:
    both fall smoothly from the rim to the heart, so light lies on a crown in broad soft masses and not as
    a grain of black and white leaves. The shadow map only adds what other things throw on it */
-vec3 tr_leafLight(vec3 P, vec3 N, vec3 V, vec3 albedo, float ao, float vis, float shadow, float needle){
+vec3 tr_leafLight(vec3 P, vec3 N, vec3 V, vec3 albedo, float ao, float vis, float shadow, float needle, float cloud){
   shadow = mix(shadow, 0.8 * pow(clamp(shadow * 1.25, 0.0, 1.0), K_farDepth), smoothstep(8.0, 22.0, length(P - uCamPos)));      /* a whole spray of leaves is asked at once there, and its mean is grey all through: drawn apart again into lit rims and a dark heart */
   if (uSwap == 13) shadow = min(shadow, sk_shadowLooks(P, N, 8.0));      /* 11 to 16: one suspect at a time taken away (gate 0) */
-  float NoL = dot(N, uSunDir), sun = mix(0.05, 1.0, vis) * mix(0.02, 1.0, shadow) * sk_cloud(P), mult_ = mix(1.95, 1.40, smoothstep(30.0, 160.0, length(P - uCamPos))), into_ = clamp(dot(-V, normalize(uSunDir + N * 0.35)), 0.0, 1.0), against = mix(pow(into_, 6.0), 0.45 * into_ * into_, K_glowWide);      /* seen through: the light is bent on its way by how the leaf leans */
+  float NoL = dot(N, uSunDir), sun = mix(0.05, 1.0, vis) * shadow * cloud;
+  float into_ = clamp(dot(-V, normalize(uSunDir + N * 0.35)), 0.0, 1.0), against = mix(pow(into_, 6.0), 0.45 * into_ * into_, K_glowWide);      /* seen through: the light is bent on its way by how the leaf leans */
   /* summer leaves of every kind lie close together in hue: one is a little warmer, one a little bluer, none is mustard or mint */
   float far_ = length(P - uCamPos), near_ = 1.0 - smoothstep(10.0, 45.0, far_), among = 0.0;
   /* a wood is lit from above: the tops stand in the sun, and with every metre down among the neighbours there is less of it, and less sky, until
      between two crowns it is night. How far down this twig hangs, 0 at the roof of the wood, 1 at its floor */
-  vec4 roof_ = uOccOn > 0.5 ? sk_occ(P.xz) : vec4(0.0); among = max(roof_.r, 0.85 * sk_inWood(P.xz));      /* a tree in a gap of the wood is a tree of the wood: taken for one in a field it was painted over with the grey olive of a hill seen from afar */ float tall_ = (P.y - roof_.a) / max(roof_.b, 5.0); float inEye_ = uOccOn > 0.5 ? textureLod(uOcc, vec3(uCamPos.xz / 1280.0 + 0.5, 5.0), 0.0).a * among : 0.0, vol_ = smoothstep(30.0, 80.0, far_) * (1.0 - K_ownFar * inEye_); sun *= mix(mult_ * mix(0.68, 1.0 + 0.16 * (1.0 - smoothstep(30.0, 160.0, far_)), among), 1.08, vol_);
+  vec4 roof_ = uOccOn > 0.5 ? sk_occ(P.xz) : vec4(0.0); among = max(roof_.r, 0.85 * sk_inWood(P.xz));      /* a tree in a gap of the wood is a tree of the wood: taken for one in a field it was painted over with the grey olive of a hill seen from afar */ float tall_ = (P.y - roof_.a) / max(roof_.b, 5.0); float inEye_ = uOccOn > 0.5 ? textureLod(uOcc, vec3(uCamPos.xz / 1280.0 + 0.5, 5.0), 0.0).a * among : 0.0, vol_ = smoothstep(30.0, 80.0, far_) * (1.0 - K_ownFar * inEye_);
+  float mult_ = mix(1.30, 1.95, max(needle, among));
+  sun *= mix(mult_ * mix(0.68, 1.0 + 0.16 * (1.0 - smoothstep(30.0, 160.0, far_)), among), 1.08, vol_);
   /* A leaf is a leaf wherever its tree stands. What the neighbours do to it (shade from above, dusk lower down) is a matter of the wood (among); its colour, what it lets through and how it glows is not (kin).
      All of it hung on the map of the woods once, and a linden in the village had two thirds of the sun and a quarter of the glow of its sister in the wood (owner, 16 December) */
   float kin = max(among, K_openLeaf); vol_ *= 1.0 - 0.75 * K_openLeaf * (1.0 - among) * (1.0 - smoothstep(60.0, 170.0, far_));
@@ -88,7 +81,7 @@ vec3 tr_leafLight(vec3 P, vec3 N, vec3 V, vec3 albedo, float ao, float vis, floa
     /* and across a valley beech and spruce draw a little together, yet each kind is still told from the other */
     float off = smoothstep(45.0, 230.0, length(P - uCamPos)); q *= mix(1.0, mix(0.74, 1.0, needle), off); h = mix(h, vec3(0.58, 1.0, 0.42), off * 0.30 * needle);
     /* a broad leaf in the sun is a greyed olive, never lime: crowns measured in the reference are far duller than grass, and the farther the more so */
-    h = mix(h, mix(vec3(0.86, 1.0, 0.52), vec3(0.84, 1.0, 0.36), kin), (1.0 - needle) * mix(mix(0.42, 0.62, kin), 0.80, off));      /* that holds for crowns seen from the open; under them the leaf is a full green */ h = mix(h, vec3(0.74, 1.0, 0.62), needle * off * 0.35 * (1.0 - kin));
+    h = mix(h, mix(vec3(0.65, 1.0, 0.46), vec3(0.58, 1.0, 0.36), kin), (1.0 - needle) * mix(mix(0.42, 0.62, kin), 0.80, off));      /* that holds for crowns seen from the open; under them the leaf is a full green */ h = mix(h, vec3(0.74, 1.0, 0.62), needle * off * 0.35 * (1.0 - kin));
     /* needles: dull, grey with wax, lighter at the young tips than in the heart */
     h = mix(h, mix(vec3(0.62, 1.0, 0.46), vec3(0.70, 1.0, 0.42), off), needle * 0.6); q *= mix(1.0, mix(1.22, 1.02, off) + 0.06 * smoothstep(0.35, 0.95, ao), needle);
     albedo = h * q / dot(h, vec3(0.3, 0.6, 0.1)); }
@@ -145,7 +138,9 @@ vec3 tr_leafLight(vec3 P, vec3 N, vec3 V, vec3 albedo, float ao, float vis, floa
   lit *= 1.0 + K_needleNear * needle * (1.0 - smoothstep(6.0, 24.0, far_));
   /* THE DEPTH OF A CROWN. What the sun loses on its way in is not gone: it goes on from leaf to leaf, greener with each, and fills the crown. How much of it there is at this spot the cells know already (w, read above): much
      beside a lit bough, little in a thicket. So the dark in a crown is a deep green with its drawing in it, and no least light is laid over anything */
-  if (K_crownInner > 0.0) lit += a * vec3(0.80, 1.0, 0.66) * dot(vec3(w.r.x, w.g.x, w.b.x), vec3(0.2126, 0.7152, 0.0722)) * K_crownInner * w.k * (0.22 + 0.78 * ao) * (0.75 + 0.25 * N.y) * mix(0.6, 1.0, kin) * (1.0 - smoothstep(60.0, 160.0, far_));
+  /* In the open the sky already fills the gaps between twigs. Only in a stand
+     of trees does a leaf receive the full bounce from surrounding crowns. */
+  if (K_crownInner > 0.0) lit += a * vec3(0.80, 1.0, 0.66) * dot(vec3(w.r.x, w.g.x, w.b.x), vec3(0.2126, 0.7152, 0.0722)) * K_crownInner * mix(0.4, 1.0, among) * w.k * (0.22 + 0.78 * ao) * (0.75 + 0.25 * N.y) * mix(0.6, 1.0, kin) * (1.0 - smoothstep(60.0, 160.0, far_));
   /* a spruce by a house or in a field: its outer twigs stand before the whole sky, and it showed them as black as its heart */
   if (K_needleRim > 0.0 && needle > 0.0) lit += a * dot(sk_upSky(), vec3(0.2126, 0.7152, 0.0722)) * uSkyK * vec3(0.86, 1.0, 0.94) * K_needleRim * needle * (1.0 - sk_trueWood(P.xz)) * smoothstep(0.12, 0.70, ao) * (0.35 + 0.65 * smoothstep(-0.5, 0.9, N.y)) * 0.30;
   sk_terms |= 16 | 32; vec3 rest_ = lit;      /* its gleam is dimmed by the same shade, and it glows only where the sun gets in */
@@ -153,8 +148,8 @@ vec3 tr_leafLight(vec3 P, vec3 N, vec3 V, vec3 albedo, float ao, float vis, floa
      shone alike from rim to heart; and a leaf turned from the sun got nothing at all and stood there black. Now the depth counts for all three, and the sun wraps round a thin leaf */
   float open_ = (1.0 - among) * (1.0 - vol_), deep_ = mix(1.0, 0.42 + 0.58 * smoothstep(0.08, 0.75, vis), open_); lit *= deep_ * mix(1.0, K_openBody, open_ * smoothstep(9.0, 26.0, far_)); S *= mix(1.0, 0.70, needle * (1.0 - vol_) * (1.0 - 0.6 * among));
   lit += a * S * mix(max(NoL, 0.0) * 0.95 + 0.03, pow(clamp(NoL * 0.55 + 0.45, 0.0, 1.0), 1.5), max(K_farWrap * max(vol_, 0.62 * open_), K_crownCalm * smoothstep(16.0, 44.0, far_)));
-  /* a leaf with the sun behind it is a lamp, yellow green; but only if the sun gets to it */
-  float lamp = (1.0 - uGlowOff) * (far_ < 7.0 ? vis : mix(vis, tr_glow(P + uSunDir * K_leafSkin * 0.6 * smoothstep(7.0, 14.0, far_), vis), smoothstep(7.0, 11.0, far_))) * shadow * mix(1.0, vis, 0.85 * open_ * (1.0 - 0.6 * K_openLeaf)) * 0.74 * sk_cloud(P) * (clamp(0.20 - NoL * 0.8, 0.0, 0.9) * 0.32 * mix(1.0, K_crownLamp, smoothstep(10.0, 26.0, far_)) + against * 1.95 * (0.4 + 0.6 * smoothstep(0.35, -0.25, NoL))) * (1.0 - 0.6 * needle); if (uShow == 12) return vec3(lamp * 0.5);
+  /* Reflection and transmission share the same shadow and the same path through the crown. */
+  float lamp = (1.0 - uGlowOff) * vis * shadow * 0.74 * cloud * (clamp(0.20 - NoL * 0.8, 0.0, 0.9) * 0.32 * mix(1.0, K_crownLamp, smoothstep(10.0, 26.0, far_)) + against * 1.95 * (0.4 + 0.6 * smoothstep(0.35, -0.25, NoL))) * (1.0 - 0.6 * needle); if (uShow == 12) return vec3(lamp * 0.5);
   lamp *= carve_; if (uSwap == 17) lamp = 0.0;
   /* Seen from outside a whole crown stands before the sun, not one leaf: what comes through is the thin rim of it, and the deeper a spray hangs the less. Every leaf had its full glow at any distance, and the first trees of a wood stood there as if chalked */
   { float g_ = smoothstep(8.0, 24.0, far_) * step(0.001, 1.0 - K_edgeGlow); lamp *= mix(1.0, mix(1.0, K_edgeGlow, kin) * smoothstep(0.10, 0.95, clamp(shadow * 1.25, 0.0, 1.0)) * mix(0.25, 1.0, smoothstep(0.15, 0.80, ao)) * 1.15, g_); }
@@ -176,15 +171,16 @@ vec3 tr_crownFar(vec3 P, vec3 N, vec3 V, vec3 albedo, float open, float sun, flo
   vec4 roof = uOccOn > 0.5 ? sk_occ(P.xz) : vec4(0.0); float among = max(roof.r, 0.85 * sk_inWood(P.xz)), tall = (P.y - roof.a) / max(roof.b, 5.0);
   float own_ = sin(P.x * 0.31 + P.z * 0.17) * sin(P.z * 0.27 - P.x * 0.13), st_ = sin(P.x * 0.052 + 1.7 * sin(P.z * 0.031)) * sin(P.z * 0.047 + 1.3 * sin(P.x * 0.023 + 2.0));
   float outer = 1.0 - sk_inWood(uCamPos.xz), grain = pow(clamp(dot(albedo, vec3(0.3, 0.6, 0.1)) / 0.056, mix(0.45, 0.22, outer), mix(1.8, 2.6, outer)), mix(0.8, 1.0, outer));
-  vec3 a = mix(vec3(0.0352, 0.0442, 0.0222), vec3(0.0285, 0.0375, 0.0240), needle) * grain * (1.0 + 0.12 * own_ + 0.07 * st_) * mix(vec3(1.0), vec3(1.07, 1.0, 0.94), 0.6 * own_);
+  vec3 a = mix(vec3(0.029, 0.0442, 0.0222), vec3(0.0285, 0.0375, 0.0240), needle) * grain * (1.0 + 0.12 * own_ + 0.07 * st_) * mix(vec3(1.0), vec3(1.07, 1.0, 0.94), 0.6 * own_);
   a = sk_fresh(a, (1.0 - sk_inWood(uCamPos.xz)) * (1.0 - smoothstep(30.0, 140.0, d)));      /* colour goes with every hundred steps, it never grows */
   /* from open land a wood is a crowd of single trees, a yellow one beside a blue one, and its leaves are as light as leaves are */
   if (outer > 0.0) { vec2 j_ = floor(P.xz / 7.0 + 0.8 * vec2(sin(P.z * 0.21), sin(P.x * 0.19))); vec2 h_ = fract(sin(vec2(dot(j_, vec2(127.1, 311.7)), dot(j_, vec2(269.5, 183.3)))) * 43758.5453) - 0.5; a *= mix(vec3(1.0), K_outPaint * mix(K_outBush, 1.0, smoothstep(1.5, 7.0, P.y - roof.a)) * (1.0 + 0.34 * K_outKinds * h_.x) * mix(vec3(1.0), h_.y > 0.0 ? vec3(1.13, 1.0, 0.86) : vec3(0.90, 1.0, 1.10), K_outKinds * abs(h_.y) * 1.6), outer); }
   if (uGrey > 0.0) a = vec3(uGrey);
-  /* neighbours: asked some metres out towards the sun, past this crown's own leaves, and softly: theirs is the shade of leaves too */
-  /* where a hill, a house or the next crown stands before the sun there is none to hand on either: else a tree shone in the same shade in which the grass at its foot was dark */
+  /* The model already accounts for this crown. Compare it with the shadow at the
+     receiver so even a neighbour closer than the radius of the crown can occlude it. */
   float high0_ = smoothstep(0.2, 0.9, tall);
-  float way = clamp(-log(max(sun, 0.004)) / 0.42, 0.0, 9.0), other = tr_deep(P + uSunDir * min(1.6 + way, 0.4 + 0.7 * max(P.y - roof.a, 0.0)), 0.55), cloud = sk_cloud(P), NoL = dot(N, uSunDir), t1 = sun * other, t2 = pow(sun, 0.35) * mix(0.05, 1.0, other);
+  float other = tr_deep(P, 0.55), cloud = sk_cloud(P), NoL = dot(N, uSunDir);
+  float t1 = min(sun, other), t2 = pow(sun, 0.35) * other;
   /* the sun comes to a crown among others through holes in the roof: here a bough stands in it whole, the next not at all. The soft look above gives both the mean, and the rows behind one another were one dark felt */
   { float k = K_crownFleck * sk_trueWood(P.xz) * sk_inWood(uCamPos.xz) * smoothstep(0.35, 0.8, among) * (1.0 - smoothstep(120.0, 260.0, d)) * (1.0 - K_poolTear * smoothstep(0.40, 0.85, tall)); float f = sk_poolBough(P, uSunDir); t1 *= mix(1.0, mix(mix(K_poolShade * 1.4, 1.0, f), 0.45 + 1.9 * f, K_poolTwice), k); t1 += K_poolTwice * k * f * 0.30 * K_poolCrown * sun * smoothstep(0.01, 0.20, other + 0.06 * high0_); }
   /* the same as under THE DEPTH OF A CROWN near by: outer leaves of a bough take the sun, the gaps between boughs do not (K_crownCarve), and the whole is held under what burns pale (K_crownMid) */
@@ -200,7 +196,7 @@ vec3 tr_crownFar(vec3 P, vec3 N, vec3 V, vec3 albedo, float open, float sun, flo
   vec3 sky = sk_ambient(sk_world(P), P, normalize(N + vec3(0.0, 0.7, 0.0))), least = dot(sk_upSky(), w_) * uSkyK * vec3(0.90, 1.0, 0.98) * 0.30; sky = max(sky, least);
   lit += mix(vec3(dot(sky, w_)) * vec3(0.90, 1.0, 1.10), sky, 0.35) * see * K_crownDay * sk_valley(P);
   if (outer > 0.0) { vec3 up_ = sk_upSky() * uSkyK; lit += outer * K_outSky * mix(vec3(dot(up_, w_)), up_, 0.55) * (0.34 + 0.66 * smoothstep(-0.7, 0.9, N.y)) * mix(K_outHeart, 1.0, open) * mix(0.5, 1.0, high) * sk_valley(P); }
-  if (K_crownInner > 0.0) { SKWorld c_ = sk_world(P); lit += vec3(0.80, 1.0, 0.66) * dot(vec3(c_.r.x, c_.g.x, c_.b.x), w_) * K_crownInner * c_.k * (0.22 + 0.78 * open) * (0.75 + 0.25 * N.y) * max(among * sk_trueWood(uCamPos.xz), 0.6 * K_openLeaf) * (1.0 - smoothstep(60.0, 160.0, d)); }
+  if (K_crownInner > 0.0) { SKWorld c_ = sk_world(P); lit += vec3(0.80, 1.0, 0.66) * dot(vec3(c_.r.x, c_.g.x, c_.b.x), w_) * K_crownInner * mix(0.4, 1.0, among) * c_.k * (0.22 + 0.78 * open) * (0.75 + 0.25 * N.y) * max(among * sk_trueWood(uCamPos.xz), 0.6 * K_openLeaf) * (1.0 - smoothstep(60.0, 160.0, d)); }
   { float back = smoothstep(0.10, 0.90, N.y); lit += dot(sk_upSky(), w_) * uSkyK * vec3(0.96, 1.0, 0.98) * back * back * open * open * high * K_crownTop; }
   lit *= mix(1.0, mix(1.0 - K_cloudHill, 1.0, cloud), smoothstep(250.0, 700.0, d));      /* the shadow of a cloud on a far slope takes the bright part of its sky as well: told by the sun alone it was not seen at all */
   vec3 c = a * lit * mix(1.0, mix(1.0, mix(K_farWood, K_outWood, outer), 0.35), smoothstep(160.0, 700.0, d)); c.r = min(c.r, c.g * 0.98);      /* in the last sun a leaf turns golden, never brown */
@@ -279,13 +275,13 @@ vec3 sk_spotWarm(vec3 P, vec3 N, float ao, float sun){ if (K_spotWarm <= 0.0 || 
 struct SKMatter { SKSurface s; int kind; float own, dist, needle; vec2 alike; bool near_; };      /* own: the shade a thing throws on itself; alike: neighbours that may share what they saw */
 vec4 sk_mirror = vec4(0.0);      /* what a puddle throws back of the things about it: colour, how surely */
 vec3 sk_mirrorRay(vec3 P, vec3 V){ vec2 w = vec2(sin(P.x * 23.0 + P.z * 9.0) + sin(P.z * 41.0 - P.x * 13.0), sin(P.z * 27.0 - P.x * 7.0) + sin(P.x * 37.0 + P.z * 17.0)) * 0.0035; return reflect(-V, normalize(vec3(w.x, 1.0, w.y))); }
-/* The greens of July, measured on nine photographs of a wood: whatever grows gives in the sun some 85 parts red and 30 blue to 100 green, in the shade 70 and 42.
-   One rule for crowns, herbs, ferns and grass: light decides it and not the kind, so no plant stands out as if cut from another picture */
+/* The desk ratios are linear-light RGB. Retain luminance when limiting hue,
+   and let skylight contribute more blue on the shaded side. */
 vec3 sk_verdure(vec3 c, float sun, float k){
   float green = smoothstep(1.0, 1.22, c.g / max(c.r, 1e-5)) * smoothstep(1.0, 1.4, c.g / max(c.b, 1e-5)); if (green * k <= 0.0) return c;
   vec3 h = mix(vec3(K_greenShadeR, 1.0, K_greenShadeB), vec3(K_greenSunR, 1.0, K_greenSunB), clamp(sun, 0.0, 1.0)); c = mix(c, dot(c, vec3(0.2126, 0.7152, 0.0722)) / dot(h, vec3(0.2126, 0.7152, 0.0722)) * h, green * k * K_greenHold);
   /* and inside these bounds every plant may be as green as it likes */
-  float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); vec3 in_ = vec3(clamp(c.r, c.g * mix(K_greenLow, 0.66, clamp(sun, 0.0, 1.0)), c.g * mix(K_greenHigh, 1.06, clamp(sun, 0.0, 1.0))), c.g, clamp(c.b, c.g * mix(K_greenShadeLow, 0.22, clamp(sun, 0.0, 1.0)), c.g * mix(K_greenShadeTop, K_greenBlue, clamp(sun, 0.0, 1.0))));      /* and shade may be bluer than light: on the owner's pictures the dark of a crown has nearly as much blue as green and its lit leaves a third. One hue for both made the wood one loud yellow green */ in_ *= l / max(dot(in_, vec3(0.2126, 0.7152, 0.0722)), 1e-6); return mix(c, in_, green * min(k * 1.6, 1.0));
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); vec3 in_ = vec3(clamp(c.r, c.g * mix(K_greenLow, 0.50, clamp(sun, 0.0, 1.0)), c.g * mix(K_greenHigh, 0.80, clamp(sun, 0.0, 1.0))), c.g, clamp(c.b, c.g * mix(K_greenShadeLow, 0.22, clamp(sun, 0.0, 1.0)), c.g * mix(K_greenShadeTop, K_greenBlue, clamp(sun, 0.0, 1.0))));      /* and shade may be bluer than light: on the owner's pictures the dark of a crown has nearly as much blue as green and its lit leaves a third. One hue for both made the wood one loud yellow green */ in_ *= l / max(dot(in_, vec3(0.2126, 0.7152, 0.0722)), 1e-6); return mix(c, in_, green * min(k * 1.6, 1.0));
 }
 /* the sun's shadow as the sheet of its own has it (07, GLSL_SUN_OWN), or asked here and now */
 #ifdef SUN_OWN
@@ -329,12 +325,16 @@ vec3 evaluateLighting(SKMatter m){
       return sk_checked(sk_fog(lit, s.P), 95, s.P); }
     float far_c = K_crownFarOn * smoothstep(36.0, 50.0, dist); vec3 far_l = far_c > 0.0 ? tr_crownFar(s.P, s.N, V, s.albedo, s.ao, own, m.needle) : vec3(0.0);
     if (far_c >= 1.0) { sk_terms |= 127; return sk_checked(sk_fog(far_l, s.P), 127, s.P); }
-    float shadow = kind == 22 ? tr_deep(s.P + uSunDir * 0.2, 2.4) * (0.28 + 0.54 * smoothstep(0.12, 0.62, s.ao)) : dist < 7.0 ? -1.0 : tr_deep(s.P + uSunDir * K_leafSkin * smoothstep(7.0, 14.0, dist), mix(3.2, 3.6, m.needle))      /* the outermost leaves of a crown stand in the sun: the map, a hand wide to the point, laid their own shade on them, and the shade of the crown on itself is in own already */, vis = kind == 22 ? mix(clamp(s.ao + 0.55 * sqrt(s.ao) * (dot(s.N, uSunDir) - 0.4 * s.N.y), 0.0, 1.0), own, smoothstep(30.0, 80.0, dist)) : own;
+    float shadow = kind == 22 ? tr_deep(s.P, 2.4) * (0.28 + 0.54 * smoothstep(0.12, 0.62, s.ao))
+                              : dist < 7.0 ? -1.0 : tr_deep(s.P, mix(3.2, 3.6, m.needle));
+    float vis = kind == 22 ? mix(clamp(s.ao + 0.55 * sqrt(s.ao) * (dot(s.N, uSunDir) - 0.4 * s.N.y), 0.0, 1.0), own, smoothstep(30.0, 80.0, dist)) : own;
     /* before the eyes a leaf takes the shade as the ground does, with a soft edge: asked for its depth in the crown, the squares of the map lay on it like mosaic */
     if (kind != 22 && dist < 11.0) { float soft_ = sk_shadowLooks(s.P + uSunDir * 0.02, dot(s.N, uSunDir) < 0.0 ? -s.N : s.N, 6.0); shadow = shadow < 0.0 ? soft_ : mix(soft_, shadow, smoothstep(7.0, 11.0, dist)); }
-    sk_sunSeen = shadow; lit = tr_leafLight(s.P, s.N, V, s.albedo, s.ao, vis, shadow, m.needle);
-    float sunny_ = shadow * vis * mix(1.0, K_leafSun, max(sk_trueWood(s.P.xz), K_openLeaf));      /* which colour a leaf has, that of the sun or that of the shade, goes by the light it really gets */
-    if (K_leafSunR > 0.78) { const vec3 w_ = vec3(0.2126, 0.7152, 0.0722); sunny_ = max(sunny_, smoothstep(0.10, 0.50, dot(lit, w_) / max(dot(s.albedo, w_), 0.012) * 3.1416 / max(dot(uSunColor, w_), 1e-4))); }      /* and by nothing else: a leaf the maps call shaded but which shines all the same took the cool green of the shade, and that bright it was mint */
+    sk_sunSeen = shadow;
+    float cloud = sk_cloud(s.P);
+    lit = tr_leafLight(s.P, s.N, V, s.albedo, s.ao, vis, shadow, m.needle, cloud);
+    /* Sky fill can be bright even on the shaded side. Only direct light warms the leaf. */
+    float sunny_ = shadow * vis * cloud;
     /* across the valley a leaf in shade is a dull grey green, never emerald. Close by it keeps its own: half its colour taken away there made the whole wood look dusted over */
     { float l_ = dot(lit, vec3(0.2126, 0.7152, 0.0722)), far_ = smoothstep(35.0, 170.0, dist); lit = mix(l_ * mix(vec3(0.90, 1.04, 0.76), vec3(0.96, 1.0, 0.96), far_), lit, mix(mix(0.84, 0.50, far_), mix(1.0, 0.88, far_), clamp(sunny_ * 1.4, 0.0, 1.0))); /* on photographs of a spruce wood in July a needle gives, sun or shade, 80 parts red and 40 blue to 100 green; a broad leaf 72 and 30. Sky light made them mint */
       lit = sk_verdure(lit, sunny_ * 1.3 - 0.1 * m.needle, (m.needle > 0.5 ? 0.88 : 0.74) * (1.0 - 0.35 * far_));
@@ -350,7 +350,7 @@ vec3 evaluateLighting(SKMatter m){
       { float back_ = smoothstep(0.05, 0.85, s.N.y); lit += s.albedo * dot(sk_upSky(), vec3(0.2126, 0.7152, 0.0722)) * uSkyK * vec3(1.00, 1.01, 0.84) * K_topLight * mix(1.6, 0.0, smoothstep(35.0, 75.0, dist)) * back_ * back_ * mix(0.35, 1.0, high_) * s.ao * smoothstep(0.10, 0.60, s.ao) * mix(1.0, 0.45, 1.0 - out_) * smoothstep(8.0, 22.0, dist) * (1.0 - 0.35 * m.needle); } }
     /* a bush in the open, close by and in full sun: a greyed olive, as light as the grass beside it and no lighter */
     if (uShow == 0 && afield_ > 0.0 && m.needle < 0.5) { float k_ = afield_ * (1.0 - sk_inWood(uCamPos.xz)) * (1.0 - smoothstep(60.0, 160.0, dist)), l_ = dot(lit, vec3(0.2126, 0.7152, 0.0722)); bushy_ = k_; lit *= mix(1.0, 1.0 / (1.0 + K_bushTop * l_), k_); }
-    if (uShow == 0) { float q_ = dot(lit, vec3(0.2126, 0.7152, 0.0722)); { float s_ = clamp(sunny_ * 1.3, 0.0, 1.0); float by_ = 1.0 - smoothstep(60.0, 190.0, dist); lit.b = min(lit.b, lit.g * mix(mix(K_greenShadeTop, K_leafShadeB, by_), mix(0.56, 0.36, by_), s_)); lit.r = min(lit.r, lit.g * mix(1.2, mix(K_leafShadeR, 1.2, s_), by_)); lit.r = max(lit.r, lit.g * mix(K_greenLow, mix(K_leafSunR - 0.12, K_leafSunR, by_ * (1.0 - m.needle)), s_)); } lit *= q_ / max(dot(lit, vec3(0.2126, 0.7152, 0.0722)), 1e-6); }      /* no bush is teal, whatever sky lies on it */
+    if (uShow == 0) { float q_ = dot(lit, vec3(0.2126, 0.7152, 0.0722)); { float s_ = clamp(sunny_ * 1.3, 0.0, 1.0); float by_ = 1.0 - smoothstep(60.0, 190.0, dist); lit.b = min(lit.b, lit.g * mix(mix(K_greenShadeTop, K_leafShadeB, by_), mix(0.56, K_greenBlue, by_), s_)); lit.r = min(lit.r, lit.g * mix(1.2, mix(K_leafShadeR, 1.2, s_), by_)); lit.r = max(lit.r, lit.g * mix(K_greenLow, mix(K_leafSunR - 0.12, K_leafSunR, by_ * (1.0 - m.needle)), s_)); } lit *= q_ / max(dot(lit, vec3(0.2126, 0.7152, 0.0722)), 1e-6); }      /* no bush is teal, whatever sky lies on it */
     if (bushy_ > 0.0) { float l_ = dot(lit, vec3(0.2126, 0.7152, 0.0722)); lit = mix(lit, vec3(l_), K_bushGrey * bushy_); }
     /* laid on last: a gleam has the colour of the light. It lies on the leaves, it does not bleach them: never much more than what the crown gives anyway, half of its colour the leaf's own,
        and faint where one looks towards the sun, for there the light comes through the leaves and not off them (a whole edge of the wood stood there as if it were in white blossom) */
@@ -422,10 +422,16 @@ vec3 evaluateLighting(SKMatter m){
      bright to dark, blade by blade, is what makes a meadow deep; a shade spread evenly over all of it makes a carpet */
   if (kind == 4) { float crisp_ = sk_grassNear(dist); shadow = mix(shadow * mix(K_tuftSoft, 1.0, smoothstep(0.3, 0.72, s.ao)), smoothstep(0.16, 0.74, shadow), crisp_); s.ao *= mix(1.0, mix(mix(0.62, 0.40, crisp_), 1.0, smoothstep(0.05, 0.7, shadow * own)), 0.9); } else if (kind == 8 || kind == 9) shadow *= mix(0.3, 1.0, smoothstep(0.1, 0.75, s.ao));
   shadow *= own * lee_; colour = s.albedo;
-  /* what light gets down among leaves has been thrown from leaf to leaf: each time it loses blue, so the shade of
-     a meadow or a bush is a warm deep green, never grey */
+  /* Light scattered between neighbouring leaves. */
   if (uShow == 0 && (kind == 8 || kind == 9)) { float over_ = sk_leafOver(s.P, s.ao, dist); shadow *= mix(1.0, mix(0.22, 1.0, over_), smoothstep(3.0, 9.0, dist)); sk_glow = 0.45 * mix(1.0, over_, 0.6); }
-  if (kind == 4 || kind == 8 || kind == 9) sk_among(s, shadow);
+  if (kind == 8 || kind == 9) sk_among(s, shadow);
+  if (kind == 4) {
+    /* Living blades in shade see mostly sky. Keep the straw, seed heads and grain
+       on the same plate warm, and retain occlusion between blades. */
+    float green = smoothstep(1.0, 1.18, colour.g / max(colour.r, 1e-4));
+    sk_among(s, shadow);
+    s.albedo = mix(s.albedo, colour * mix(vec3(0.76, 0.84, 1.06), vec3(0.76, 0.9, 1.08), min(shadow, 1.0)), green);
+  }
   }
   if (uOccOn > 0.5) { float wood_ = sk_inWood(s.P.xz); if (kind == 3 || kind == 2 || kind == 13) s.albedo *= mix(vec3(1.0), vec3(1.17, 1.07, 0.93) * mix(vec3(1.03, 1.0, 0.95), vec3(1.0), clamp(shadow, 0.0, 1.0)), wood_ * smoothstep(1.0, 1.12, s.albedo.r / max(s.albedo.g, 1e-4))); }      /* leaf mould is a rusty brown */
   if (uOccOn > 0.5 && s.thin > 0.05) shadow *= mix(1.0, 0.80, sk_inWood(s.P.xz));      /* ferns and saplings as the crowns above them */

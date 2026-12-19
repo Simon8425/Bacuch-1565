@@ -162,8 +162,25 @@ void main(){
     float in_ = smoothstep(0.95, 0.25, length(o_)); vSun *= max(exp(-1.15 * way_), 0.34) * mix(1.0, 0.82 + 0.34 * clump_, 0.35 + 0.65 * smoothstep(0.1, 0.5, way_)) * 1.15; vSun = clamp(vSun, 0.0, 1.0); vAo *= mix(1.0, 0.74, in_) * (0.95 + 0.10 * clump_);
   }
   if (leaf) { vSun *= 1.0 - uThin; vAo *= 1.0 - 0.8 * uThin; }      /* fewer and larger cards shade each other less than the many they stand for */
-  /* from thirty steps on no leaf is seen by itself, and the crown is one body: the very sum its picture is made by */
-  if (leaf && uStill < 0.5) { float vol_ = smoothstep(30.0, 80.0, distance(world, uCamPos)); if (vol_ > 0.0) { vec3 n_; float open_, own_; tr_body(at_ - uEggAt, back(uSunAt) / vec3(stout_, 1.0, stout_), uEgg, aColor.a, n_, open_, own_); if (uBrickOn > 0.5) tr_bricks(at_ - uEggAt, back(uSunAt), uBrickLo, uBrickSize, aColor.a, open_, own_); vSun = mix(vSun, own_, vol_); vAo = mix(vAo, open_, vol_); vNormal = normalize(mix(vNormal, turn(n_), 0.6 * vol_)); } }
+  /* Small broadleaf shrubs have no trunk-based crown (uCrownUp). Use their measured
+     leaf envelope even up close. Keep the twig normals and the baked gaps between leaves. */
+  if (leaf && uStill < 0.5) {
+    float vol_ = smoothstep(30.0, 80.0, distance(world, uCamPos));
+    bool shrub = uCrownUp <= 0.0 && uEgg.z < 0.5;
+    if (shrub || vol_ > 0.0) {
+      vec3 n_; float open_, own_;
+      tr_body(at_ - uEggAt, back(uSunAt) / vec3(stout_, 1.0, stout_), uEgg, aColor.a, n_, open_, own_);
+      if (shrub) {
+        vSun *= mix(0.35, 1.0, own_);
+        vAo *= mix(0.60, 1.0, open_);
+      }
+      if (vol_ > 0.0) {
+        if (uBrickOn > 0.5) tr_bricks(at_ - uEggAt, back(uSunAt), uBrickLo, uBrickSize, aColor.a, open_, own_);
+        vSun = mix(vSun, own_, vol_); vAo = mix(vAo, open_, vol_);
+        vNormal = normalize(mix(vNormal, turn(n_), 0.6 * vol_));
+      }
+    }
+  }
 #endif
   vFade = iB.zw; vOwn = fract(own * 7.31 + ph_);
 #ifdef WOOD
@@ -370,7 +387,15 @@ void main(){
 ${LEAF}
 in vec3 vPos;
 ${SK.GLSL_GAPS}
-void main(){ if (vLeaf > 0.5) { if (sk_gapAt(vPos)) discard; float lod = max(tr_lod(), 0.0); if (texture(uTreeC, tr_at()).a * tr_keep(lod) < 0.45) discard;      /* a pinhole between two leaves is a spot of sun on the ground: do not close it */ } }`;
+void main(){
+  if (vLeaf > 0.5) {
+    /* A shaft in the forest thins the canopy. Retain some actual twigs in
+       the shadow map, chosen by their stable card ID, even within the shaft. */
+    float lod = max(tr_lod(), 0.0);
+    float coverage = texture(uTreeC, tr_at()).a * tr_keep(lod);
+    if (coverage < 0.45 || (vOwn > 0.18 && sk_gapAt(vPos))) discard;
+  }
+}`;
 
   /* ---------- light: one function for every level ---------- */
 
@@ -603,7 +628,7 @@ void main(){
 uniform mat4 uViewProj;
 ${CARD}
 ${SK.GLSL_GAPS}
-void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) discard; vec3 hit_ = vMid + turn(vAt + vEye * deep) * vec3(vTurn.z, 1.0, vTurn.z) * vExt; if (sk_gapAt(hit_)) discard; vec4 clip = uViewProj * vec4(hit_, 1.0); gl_FragDepth = clamp(0.5 + 0.5 * clip.z / clip.w, 0.0, 1.0); }`;
+void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) discard; vec3 hit_ = vMid + turn(vAt + vEye * deep) * vec3(vTurn.z, 1.0, vTurn.z) * vExt; if (gp_h(floor(vFlat * 3.0) + vOwn) > 0.18 && sk_gapAt(hit_)) discard; vec4 clip = uViewProj * vec4(hit_, 1.0); gl_FragDepth = clamp(0.5 + 0.5 * clip.z / clip.w, 0.0, 1.0); }`;
 
   /* ---------- reading the file ---------- */
 

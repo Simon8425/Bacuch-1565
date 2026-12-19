@@ -1,5 +1,6 @@
 [
- {"id": "meadow", "name": "Open meadow, noon", "eval": "await V([-230,H(-230,-172)+1.7,-172],[-214.7,H(-230,-172)+1.5,-184.9],60,'day')"},
+ {"id": "meadow", "name": "Open meadow, afternoon", "eval": "await V([-230,H(-230,-172)+1.7,-172],[-214.7,H(-230,-172)+1.5,-184.9],60,'day')"},
+ {"id": "hedgerow", "name": "Hazel across the wheat, afternoon", "eval": "await V([-236,null,-299],[-249,null,-297],22,'day')"},
  {"id": "edge", "name": "Forest edge", "eval": "const q=R('valley',150),e=R('valley',162);await V([q.x,H(q.x,q.z)+1.7,q.z],[e.x,H(e.x,e.z)+1.4,e.z],64,'day')"},
  {"id": "deep", "name": "Deep forest", "eval": "const q=R('lane',300),X=q.x+7,Z=q.z+4;await V([X,H(X,Z)+1.65,Z],[X+8,H(X+8,Z+6)+1.4,Z+6],66,'day')"},
  {"id": "backlit", "name": "Backlit forest, low sun", "eval": "const q=R('fieldway',318),a=2.82;await V([q.x,H(q.x,q.z)+1.65,q.z],[q.x+Math.cos(a)*12,H(q.x,q.z)+2.6,q.z+Math.sin(a)*12],64,'evening')"},

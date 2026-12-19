@@ -13,7 +13,7 @@ Build the profiling page with `node build.mjs --out dev-perf.html`.
 |---|---|
 | `flatLight` | replace `evaluateLighting(m)` with `vec3(0.18)` in `plate-light`/`trees-light` (load-time) |
 | `flatShadow` | `sk_shadowLooks`/`sk_shadowFast`/`sk_sunOf` return 1.0 (load-time) |
-| `flatCrownShadow` | `tr_deep`/`tr_glow` return 1.0/vis (load-time) |
+| `flatCrownShadow` | `tr_deep` returns 1.0 for both reflected and transmitted light (load-time). The close leaf shadow filter stays active. |
 | `flatWorld` | `sk_worldAsk` returns empty `SKWorld` (load-time) |
 | `noCrownsMain` | add `#define NO_CROWNS` to main `plate-light` (load-time) |
 | `registry` | store program objects + sources in `SK.PROGRAMS` for shader stats (load-time) |
