@@ -103,7 +103,7 @@ void main(){
       { const p = use('source'); on(10, gl.TEXTURE_3D, T.reach); begin(MH); for (let z = 0; z < NN; z++) { sheet(spare.source, z); p.set('uZ', z); gl.drawArrays(gl.TRIANGLES, 0, 3); } end(); } yield;
       for (let s = 0; s < B; s++) { const p = use('gather').set('uTurn', 0.7); on(10, gl.TEXTURE_3D, T.reach); on(11, gl.TEXTURE_3D, spare.source); on(12, gl.TEXTURE_2D, spare.floor); begin(MH, 3); for (let z = s; z < NN; z += B) { for (let i = 0; i < 3; i++) sheet(T.out, z + i * NN, i); p.set('uZ', z); gl.drawArrays(gl.TRIANGLES, 0, 3); } end(); yield; }
       /* into the volume all the rest is in */
-      SK.copySheets(gl, T.out, world.texture, NN, MH, NN * 3, H * LAYERS);      /* drawn: 336 calls of copyTexSubImage3D here held the card twelve seconds under Direct3D (06b) */
+      SK.packSheets(gl, T.out, world.texture, NN, MH, NN, H * LAYERS);      /* drawn: 336 calls of copyTexSubImage3D here held the card twelve seconds under Direct3D (06b) */
       world.near = [corner[0], corner[1], 1 / SIZE, 1]; spare.at = [corner[0], corner[1], w.base, 1]; const was = live; live = spare; spare = was; world.seen = live; world.nearLevel = world.nearNext;
     }
     /* the sun on a stem is not in the cells' own glow (it has a side): for single rays it is laid in, broadly */

@@ -11,19 +11,27 @@
   const SK = window.SK;
   const N = 288, H = 32, CELLS = [0.72, 1.65, 3.5], TOP = 36, POW = 1.35, SOLID = 2.0;      /* three nets: one fine enough for a lane, an eave and a yard, one over the village and its fields, and one over the whole valley, where the woods are. They lie above each other in one volume */
 
-  /* SHEETS OF ONE VOLUME INTO ANOTHER, DRAWN. gl.copyTexSubImage3D does it in one call a sheet, and that is how it was done. But under Direct3D (Chrome and Edge on Windows, through ANGLE) each such call
+  /* SHEETS OF ONE VOLUME INTO ANOTHER, DRAWN (packSheets). gl.copyTexSubImage3D does it in one call a sheet, and that is how it was done. But under Direct3D (Chrome and Edge on Windows, through ANGLE) each such call
      holds the card and the page until the sheet has gone round by the processor: the 336 of the near net (07c) stopped everything for twelve seconds whenever that net was worked out anew, which is at the
-     first step one walks and every few steps after, and the 864 of each wide net did the same whenever the moving sun had been followed once round. A drawn copy is the same numbers, texel for texel,
-     and never leaves the card. w, h: the size of a sheet; n: how many; y: how far up in the volume they are laid */
-  let copier = null;
-  SK.copySheets = (gl, from, to, w, h, n, y) => {
-    if (!copier) copier = { p: new SK.Program(gl, SK.GLSL_FULLSCREEN_VS, `uniform highp sampler3D uFrom; uniform int uZ, uY; out vec4 outColor;
-void main(){ outColor = texelFetch(uFrom, ivec3(int(gl_FragCoord.x), int(gl_FragCoord.y) - uY, uZ), 0); }`, 'sheet-copy'), fbo: gl.createFramebuffer(), vao: gl.createVertexArray() };
-    gl.bindFramebuffer(gl.FRAMEBUFFER, copier.fbo); gl.drawBuffers([gl.COLOR_ATTACHMENT0]); gl.viewport(0, y, w, h); gl.bindVertexArray(copier.vao);
+     first step one walks and every few steps after, and the 864 of each wide net did the same whenever the moving sun had been followed once round. A drawn copy never leaves the card.
+     w, h: the size of a sheet; n: how many for one colour, red, green and blue one after the other; y: how far up in the volume they are laid */
+  /* TWO NUMBERS OF FOUR INSTEAD OF THREE. What arrives in a cell was kept as four numbers for red, four for green and four for blue: how much, and from which side. Every lit point read all three, up to three nets
+     deep, and that was an eighth to a fifth of the whole picture (docs/perf, F4). But light does not come from one side for red and from quite another for blue: the three point nearly the same way, and what sets them apart is
+     that the sky above is bluer than the ground below. So this is kept, and read in two:
+       A (sheets 0 to N)   how much red, how much blue, and how much more red, how much more blue comes from above than the common direction says
+       B (sheets N to 2 N) the common direction (weighed as the eye weighs colours), how much green
+     Every one of them is a plain sum of light, so cells may be blended, and nets too, before it is taken apart again (sk_unpack). B by itself is what the light under the roof asks for (sk_overhead) */
+  const LUMA = 'const vec3 LUMA_ = vec3(0.2126, 0.7152, 0.0722);';
+  let packer = null;
+  SK.packSheets = (gl, from, to, w, h, n, y) => {
+    if (!packer) packer = { p: new SK.Program(gl, SK.GLSL_FULLSCREEN_VS, `uniform highp sampler3D uFrom; uniform int uZ, uY, uN; layout(location = 0) out vec4 outA; layout(location = 1) out vec4 outB; ${LUMA}
+void main(){ ivec3 c = ivec3(int(gl_FragCoord.x), int(gl_FragCoord.y) - uY, uZ); vec4 r = texelFetch(uFrom, c, 0), g = texelFetch(uFrom, c + ivec3(0, 0, uN), 0), b = texelFetch(uFrom, c + ivec3(0, 0, 2 * uN), 0);
+  vec3 d = LUMA_.r * r.yzw + LUMA_.g * g.yzw + LUMA_.b * b.yzw; float l = max(dot(vec3(r.x, g.x, b.x), LUMA_), 1e-7); outA = vec4(r.x, b.x, r.z - d.y * r.x / l, b.z - d.y * b.x / l); outB = vec4(d, g.x); }`, 'sheet-pack'), fbo: gl.createFramebuffer(), vao: gl.createVertexArray() };
+    gl.bindFramebuffer(gl.FRAMEBUFFER, packer.fbo); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]); gl.viewport(0, y, w, h); gl.bindVertexArray(packer.vao);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST); gl.depthMask(false); gl.colorMask(true, true, true, true);
-    gl.activeTexture(gl.TEXTURE15); gl.bindTexture(gl.TEXTURE_3D, from); const p = copier.p.use().set('uFrom', 15).set('uY', y);
-    for (let z = 0; z < n; z++) { gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, to, 0, z); p.set('uZ', z); gl.drawArrays(gl.TRIANGLES, 0, 3); }
-    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, null, 0, 0); gl.bindTexture(gl.TEXTURE_3D, null); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null);
+    gl.activeTexture(gl.TEXTURE15); gl.bindTexture(gl.TEXTURE_3D, from); const p = packer.p.use().set('uFrom', 15).set('uY', y).set('uN', n);
+    for (let z = 0; z < n; z++) { for (let i = 0; i < 2; i++) gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, to, 0, z + i * N); p.set('uZ', z); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+    for (let i = 0; i < 2; i++) gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, null, 0, 0); gl.bindTexture(gl.TEXTURE_3D, null); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null);
   };
 
   /* a fourth net goes along with the eye (07c); it lies above the three in the same volume */
@@ -37,29 +45,35 @@ ${COMMON}
 struct SKWorld { vec4 r, g, b; float k, wood, near_; };
 #define NEAR_H_ ${(NEAR.MH * NEAR.MY).toFixed(3)}
 #define NEAR_U_ ${(NEAR.M / N).toFixed(8)}
-#define NEAR_O_ ${(NEAR.M / (N * 3)).toFixed(8)}
+#define NEAR_O_ ${(NEAR.M / (N * 2)).toFixed(8)}
 #define NEAR_Y_ ${H * CELLS.length}.0
 #define NEAR_N_ ${NEAR.MH}.0
 #define NEAR_T_ ${TALL}.0
-void sk_net(inout SKWorld w, vec2 u, float y, float net, float k){ k *= uWorldGain.x; vec3 v = vec3(u.x, (net + y) * ${(H / TALL).toFixed(8)}, clamp(u.y, 0.5 / ${N}.0, 1.0 - 0.5 / ${N}.0) / 3.0); w.r += k * textureLod(uWorld, v, 0.0); w.g += k * textureLod(uWorld, v + vec3(0.0, 0.0, 1.0 / 3.0), 0.0); w.b += k * textureLod(uWorld, v + vec3(0.0, 0.0, 2.0 / 3.0), 0.0); }
-SKWorld sk_wideWorld(vec3 P){
-  SKWorld w; w.r = w.g = w.b = vec4(0.0); w.k = w.wood = w.near_ = 0.0; if (uWorldAt.w < 0.5) return w;
+${LUMA}
+const vec3 PACK_B = vec3(0.0, 0.0, 0.5);
+void sk_net(inout vec4 A, inout vec4 B, vec2 u, float y, float net, float k){ k *= uWorldGain.x; vec3 v = vec3(u.x, (net + y) * ${(H / TALL).toFixed(8)}, clamp(u.y, 0.5 / ${N}.0, 1.0 - 0.5 / ${N}.0) * 0.5); A += k * textureLod(uWorld, v, 0.0); B += k * textureLod(uWorld, v + PACK_B, 0.0); }
+void sk_unpack(inout SKWorld w, vec4 A, vec4 B){
+  float l = max(dot(vec3(A.x, B.w, A.y), LUMA_), 1e-7); vec3 r = B.xyz * (A.x / l) + vec3(0.0, A.z, 0.0), b = B.xyz * (A.y / l) + vec3(0.0, A.w, 0.0);
+  w.r = vec4(A.x, r); w.b = vec4(A.y, b); w.g = vec4(B.w, (B.xyz - LUMA_.r * r - LUMA_.b * b) / LUMA_.g); }
+/* the three nets about the village, still packed */
+void sk_widePacked(vec3 P, inout SKWorld w, out vec4 A, out vec4 B){
+  A = B = vec4(0.0); w.k = w.wood = w.near_ = 0.0; if (uWorldAt.w < 0.5) return;
   vec2 u = (P.xz - uWorldAt.xy) * uWorldAt.z, m = (P.xz - uWorldMid.xy) * uWorldMid.z, f = (P.xz - uWorldWide.xy) * uWorldWide.z;
-  float eu = min(min(u.x, 1.0 - u.x), min(u.y, 1.0 - u.y)), em = min(min(m.x, 1.0 - m.x), min(m.y, 1.0 - m.y)), ef = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)), far_ = max(eu, max(em, ef)); if (far_ <= 0.0) return w;
-  vec4 oc_ = sk_occ(P.xz); float h = P.y - oc_.a; w.wood = oc_.r; w.k = smoothstep(0.0, 0.04, far_) * (1.0 - smoothstep(TOP_ * 0.82, TOP_, h)); if (w.k <= 0.0) return w;
+  float eu = min(min(u.x, 1.0 - u.x), min(u.y, 1.0 - u.y)), em = min(min(m.x, 1.0 - m.x), min(m.y, 1.0 - m.y)), ef = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)), far_ = max(eu, max(em, ef)); if (far_ <= 0.0) return;
+  vec4 oc_ = sk_occ(P.xz); float h = P.y - oc_.a; w.wood = oc_.r; w.k = smoothstep(0.0, 0.04, far_) * (1.0 - smoothstep(TOP_ * 0.82, TOP_, h)); if (w.k <= 0.0) return;
   float y = clamp(sk_floorOf(h), 0.5 / ${H}.0, 1.0 - 0.5 / ${H}.0), a = smoothstep(0.0, 0.05, eu), b = (1.0 - a) * smoothstep(0.0, 0.04, em), c = 1.0 - a - b;
-  if (a > 0.0) sk_net(w, u, y, 0.0, a); if (b > 0.0) sk_net(w, m, y, 1.0, b); if (c > 0.0) sk_net(w, f, y, 2.0, c);
-  return w;
+  if (a > 0.0) sk_net(A, B, u, y, 0.0, a); if (b > 0.0) sk_net(A, B, m, y, 1.0, b); if (c > 0.0) sk_net(A, B, f, y, 2.0, c);
 }
+SKWorld sk_wideWorld(vec3 P){ SKWorld w; vec4 A, B; sk_widePacked(P, w, A, B); sk_unpack(w, A, B); return w; }
 SKWorld sk_worldAsk(vec3 P){
   ${SK.PERF && SK.PERF.flatWorld ? 'SKWorld w0; w0.r = w0.g = w0.b = vec4(0.0); w0.k = w0.wood = w0.near_ = 0.0; return w0;' : ''}
   /* wholly inside the fine net the wide ones have no say: they are not asked then */
   if (uWorldNear.w > 0.5) { vec2 u_ = (P.xz - uWorldNear.xy) * uWorldNear.z; float e_ = min(min(u_.x, 1.0 - u_.x), min(u_.y, 1.0 - u_.y)), h_ = (P.y - sk_occ(P.xz).a) / NEAR_H_;
-    if (e_ >= 0.14 && h_ <= 0.80) { SKWorld w; vec3 v = vec3(u_.x * NEAR_U_, (NEAR_Y_ + clamp(h_ * NEAR_N_, 0.5, NEAR_N_ - 0.5)) / NEAR_T_, u_.y * NEAR_O_), o = vec3(0.0, 0.0, NEAR_O_); w.r = textureLod(uWorld, v, 0.0); w.g = textureLod(uWorld, v + o, 0.0); w.b = textureLod(uWorld, v + 2.0 * o, 0.0); w.r *= uWorldGain.y; w.g *= uWorldGain.y; w.b *= uWorldGain.y; w.k = w.near_ = 1.0; w.wood = sk_occ(P.xz).r; return w; } }
-  SKWorld w = sk_wideWorld(P); if (uWorldNear.w < 0.5) return w; vec2 u = (P.xz - uWorldNear.xy) * uWorldNear.z; float e = min(min(u.x, 1.0 - u.x), min(u.y, 1.0 - u.y)); if (e <= 0.0) return w;
-  float h = (P.y - sk_occ(P.xz).a) / ${(NEAR.MH * NEAR.MY).toFixed(3)}, n = smoothstep(0.0, 0.14, e) * (1.0 - smoothstep(0.80, 0.98, h)); if (n <= 0.0) return w;
-  vec3 v = vec3(u.x * ${(NEAR.M / N).toFixed(8)}, (${H * CELLS.length}.0 + clamp(h * ${NEAR.MH}.0, 0.5, ${NEAR.MH}.0 - 0.5)) / ${TALL}.0, u.y * ${(NEAR.M / (N * 3)).toFixed(8)}), o = vec3(0.0, 0.0, ${(NEAR.M / (N * 3)).toFixed(8)});
-  w.r = mix(w.r, uWorldGain.y * textureLod(uWorld, v, 0.0), n); w.g = mix(w.g, uWorldGain.y * textureLod(uWorld, v + o, 0.0), n); w.b = mix(w.b, uWorldGain.y * textureLod(uWorld, v + 2.0 * o, 0.0), n); w.k = mix(w.k, 1.0, n); w.near_ = n; return w;
+    if (e_ >= 0.14 && h_ <= 0.80) { SKWorld w; vec3 v = vec3(u_.x * NEAR_U_, (NEAR_Y_ + clamp(h_ * NEAR_N_, 0.5, NEAR_N_ - 0.5)) / NEAR_T_, u_.y * NEAR_O_); sk_unpack(w, textureLod(uWorld, v, 0.0) * uWorldGain.y, textureLod(uWorld, v + PACK_B, 0.0) * uWorldGain.y); w.k = w.near_ = 1.0; w.wood = sk_occ(P.xz).r; return w; } }
+  SKWorld w; vec4 A, B; sk_widePacked(P, w, A, B);
+  if (uWorldNear.w > 0.5) { vec2 u = (P.xz - uWorldNear.xy) * uWorldNear.z; float e = min(min(u.x, 1.0 - u.x), min(u.y, 1.0 - u.y)); if (e > 0.0) { float h = (P.y - sk_occ(P.xz).a) / NEAR_H_, n = smoothstep(0.0, 0.14, e) * (1.0 - smoothstep(0.80, 0.98, h));
+    if (n > 0.0) { vec3 v = vec3(u.x * NEAR_U_, (NEAR_Y_ + clamp(h * NEAR_N_, 0.5, NEAR_N_ - 0.5)) / NEAR_T_, u.y * NEAR_O_); A = mix(A, uWorldGain.y * textureLod(uWorld, v, 0.0), n); B = mix(B, uWorldGain.y * textureLod(uWorld, v + PACK_B, 0.0), n); w.k = mix(w.k, 1.0, n); w.near_ = n; } } }
+  sk_unpack(w, A, B); return w;
 }
 /* the same place is asked by the light, by the gleam and by the shade: worked out once */
 SKWorld sk_worldWas; vec3 sk_worldAt = vec3(1e9);
@@ -84,7 +98,7 @@ vec3 sk_underRoof(vec3 P){ return mix(vec3(1.0), vec3(1.0 - 0.26 * K_shadeGreen,
 /* THE LIGHT UNDER THE ROOF. What lies in the shade of a wood is lit by the leaves above it, and those are bright where the sun strikes them and dark where it does not. The widest net knows it: its green, asked eight metres
    overhead, is the brightness of the crowns there (first number) and the side it comes from (the other three). Cells three and a half metres wide: broad and calm, as that light is. One look at one map */
 vec4 sk_overhead(vec3 P){ vec2 f = (P.xz - uWorldWide.xy) * uWorldWide.z; if (uWorldAt.w < 0.5 || min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)) < 0.01) return vec4(0.0);
-  float y = clamp(sk_floorOf(P.y - sk_occ(P.xz).a + 8.0), 0.5 / ${H}.0, 1.0 - 0.5 / ${H}.0); return uWorldGain.x * textureLod(uWorld, vec3(f.x, (${CELLS.length - 1}.0 + y) * ${(H / TALL).toFixed(8)}, (clamp(f.y, 0.5 / ${N}.0, 1.0 - 0.5 / ${N}.0) + 1.0) / 3.0), 0.0); }
+  float y = clamp(sk_floorOf(P.y - sk_occ(P.xz).a + 8.0), 0.5 / ${H}.0, 1.0 - 0.5 / ${H}.0); return uWorldGain.x * textureLod(uWorld, vec3(f.x, (${CELLS.length - 1}.0 + y) * ${(H / TALL).toFixed(8)}, clamp(f.y, 0.5 / ${N}.0, 1.0 - 0.5 / ${N}.0) * 0.5 + 0.5), 0.0).wxyz; }
 uniform vec2 uDark; float sk_dark(float wood){ return mix(uDark.x, uDark.y, smoothstep(0.15, 0.7, wood)); }
 /* all of it over pi, as it falls on a face turned to n */
 vec3 sk_ambient(SKWorld w, vec3 P, vec3 n){ vec3 E = w.k < 0.999 ? sk_openLight(P, n) : vec3(0.0); vec3 under_ = sk_underRoof(P); E *= under_; if (w.k <= 0.0) return E * sk_dark(w.wood);
@@ -121,15 +135,16 @@ uniform highp sampler3D uReach, uSoFar; uniform float uMore;
 out vec4 outColor;
 void main(){
   ivec3 c = ivec3(ivec2(gl_FragCoord.xy), uZ); vec4 m = texelFetch(uMatter, c, 0); float s = texelFetch(uReach, c, 0).r, dense = thick(m.a), wall = smoothstep(0.5, 1.2, dense);
-  vec3 all = uMore > 0.5 ? vec3(texelFetch(uSoFar, c + ivec3(0, uRow, 0), 0).x, texelFetch(uSoFar, c + ivec3(0, uRow, ${N}), 0).x, texelFetch(uSoFar, c + ivec3(0, uRow, ${2 * N}), 0).x) : vec3(0.0);
+  vec3 all = vec3(0.0); if (uMore > 0.5) { all.rb = texelFetch(uSoFar, c + ivec3(0, uRow, 0), 0).xy; all.g = texelFetch(uSoFar, c + ivec3(0, uRow, ${N}), 0).w; }
   outColor = vec4(m.rgb * m.rgb * (uSunE * s * 0.0796 * (1.0 - wall) + all), dense);
 }`;
   const FS_GROUND = `${HEAD}
+${LUMA}
 uniform highp sampler3D uReach, uSoFar; uniform float uMore;
 out vec4 outColor;
 void main(){
   ivec2 c = ivec2(gl_FragCoord.xy); vec4 l = texelFetch(uLand, c, 0); float s = 0.5 * (texelFetch(uReach, ivec3(c.x, 0, c.y), 0).r + texelFetch(uReach, ivec3(c.x, 1, c.y), 0).r); vec3 all = vec3(0.0);
-  if (uMore > 0.5) { vec4 r = texelFetch(uSoFar, ivec3(c.x, 1 + uRow, c.y), 0), g = texelFetch(uSoFar, ivec3(c.x, 1 + uRow, c.y + ${N}), 0), b = texelFetch(uSoFar, ivec3(c.x, 1 + uRow, c.y + ${2 * N}), 0); all = max(vec3(r.x + 2.0 * r.z, g.x + 2.0 * g.z, b.x + 2.0 * b.z), 0.0); }
+  if (uMore > 0.5) { vec4 A = texelFetch(uSoFar, ivec3(c.x, 1 + uRow, c.y), 0), B = texelFetch(uSoFar, ivec3(c.x, 1 + uRow, c.y + ${N}), 0); float k = B.y / max(dot(vec3(A.x, B.w, A.y), LUMA_), 1e-7), r = k * A.x + A.z, b = k * A.y + A.w; all = max(vec3(A.x + 2.0 * r, B.w + 2.0 * (B.y - LUMA_.r * r - LUMA_.b * b) / LUMA_.g, A.y + 2.0 * b), 0.0); }
   outColor = vec4(l.rgb * (uSunE * s * uSun.y * 0.3183 + all), 1.0);
 }`;
   const FS_GATHER = (dirs) => `${HEAD}
@@ -213,9 +228,9 @@ void main(){
          place net by net. many: layers at once */
       *casting(s, cube, skyK, apart, many) {
         if (!nets.length) return; many = many || 1e9; let now = null; const sunE = s.sunColor.map((v) => v * 2.2), set = () => { vao = vao || gl.createVertexArray(); gl.bindVertexArray(vao); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST); gl.depthMask(false); gl.colorMask(true, true, true, true); };
-        set(); gl.activeTexture(gl.TEXTURE15); if (!world) world = volume(gl.RGBA16F, gl.HALF_FLOAT, N, TALL, N * 3, null);
+        set(); gl.activeTexture(gl.TEXTURE15); if (!world) world = volume(gl.RGBA16F, gl.HALF_FLOAT, N, TALL, N * 2, null);
         if (!keep) { keep = { reach: SK.glx.texture(gl, { target: gl.TEXTURE_3D, internal: gl.R8, format: gl.RED, type: gl.UNSIGNED_BYTE, width: N, height: H, depth: N, filter: gl.LINEAR }), source: volume(gl.RGBA16F, gl.HALF_FLOAT, N, H, N, null) }; gl.bindTexture(gl.TEXTURE_3D, null); keep.floor = SK.glx.texture(gl, { internal: gl.RGBA16F, format: gl.RGBA, type: gl.HALF_FLOAT, width: N, height: N }); gl.bindTexture(gl.TEXTURE_2D, null); keep.fbo = gl.createFramebuffer(); }
-        if (apart && !keep.out) { keep.out = volume(gl.RGBA16F, gl.HALF_FLOAT, N, H, N * 3, null); gl.bindTexture(gl.TEXTURE_3D, null); } const { reach, source, floor, fbo } = keep;
+        if (!keep.out) { keep.out = volume(gl.RGBA16F, gl.HALF_FLOAT, N, H, N * 3, null); gl.bindTexture(gl.TEXTURE_3D, null); } const { reach, source, floor, fbo } = keep;
         const use = (n, fs) => { const p = prog(n, fs).use().set('uMatter', 8).set('uLand', 9).set('uSun', s.sunDir).set('uSunE', sunE).set('CELL_', now.cell).set('uRow', now.row); on(8, gl.TEXTURE_3D, now.matter); on(9, gl.TEXTURE_2D, now.land); return p; };
         const to = (i, tex, z) => gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, tex, 0, z), off = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); for (let i = 0; i < 3; i++) gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, null, 0, 0); for (let u = 8; u < 15; u++) { on(u, gl.TEXTURE_3D, null); on(u, gl.TEXTURE_2D, null); } on(12, gl.TEXTURE_CUBE_MAP, null); };
         const leave = () => { off(); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null); gl.depthMask(true); };
@@ -227,11 +242,11 @@ void main(){
           for (const [n, dirs] of apart ? [[3, 72]] : [[0, 24], [1, 24], [2, 24], [3, 72]]) {
             yield* slices(() => { const p = use('source', FS_SOURCE).set('uReach', 10).set('uSoFar', 11).set('uMore', n); on(10, gl.TEXTURE_3D, reach); on(11, gl.TEXTURE_3D, n ? world : null); return p; }, (z) => to(0, source, z), false, 0);
             { use('ground', FS_GROUND).set('uReach', 10).set('uSoFar', 11).set('uMore', n); on(10, gl.TEXTURE_3D, reach); on(11, gl.TEXTURE_3D, n ? world : null); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.drawBuffers([gl.COLOR_ATTACHMENT0]); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, floor, 0); gl.viewport(0, 0, N, N); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0); off(); }
-            yield* slices(() => { const p = use('gather' + dirs, FS_GATHER(dirs)).set('uRow', apart ? 0 : now.row).set('uSource', 10).set('uFloor', 11).set('uSky', 12).set('uSkyK', skyK).set('uFloorOpen', open).set('uReach', 13).set('uTrees', 14).set('uDark', SK.DARK || s.dark || [0.5, 0.85]).set('uTurn', n * 1.7); on(13, gl.TEXTURE_3D, reach); on(14, gl.TEXTURE_2D, now.trees); on(10, gl.TEXTURE_3D, source); on(11, gl.TEXTURE_2D, floor); on(12, gl.TEXTURE_CUBE_MAP, typeof cube === 'function' ? cube() : cube); return p; }, (z) => { for (let i = 0; i < 3; i++) to(i, apart ? keep.out : world, z + i * N); }, true, apart ? 0 : now.row);
+            yield* slices(() => { const p = use('gather' + dirs, FS_GATHER(dirs)).set('uRow', 0).set('uSource', 10).set('uFloor', 11).set('uSky', 12).set('uSkyK', skyK).set('uFloorOpen', open).set('uReach', 13).set('uTrees', 14).set('uDark', SK.DARK || s.dark || [0.5, 0.85]).set('uTurn', n * 1.7); on(13, gl.TEXTURE_3D, reach); on(14, gl.TEXTURE_2D, now.trees); on(10, gl.TEXTURE_3D, source); on(11, gl.TEXTURE_2D, floor); on(12, gl.TEXTURE_CUBE_MAP, typeof cube === 'function' ? cube() : cube); return p; }, (z) => { for (let i = 0; i < 3; i++) to(i, keep.out, z + i * N); }, true, 0); off(); SK.packSheets(gl, keep.out, world, N, H, N, now.row); if (!apart) set();
           }
-          if (apart) { off(); SK.copySheets(gl, keep.out, world, N, H, N * 3, now.row); leave(); yield 'net'; set(); }      /* drawn, not copyTexSubImage3D: see SK.copySheets */
+          if (apart) { leave(); yield 'net'; set(); }
         }
-        leave(); if (!SK.daylight) { for (const t of [reach, source, floor]) gl.deleteTexture(t); gl.deleteFramebuffer(fbo); keep = null; }
+        leave(); if (!SK.daylight) { for (const t of [reach, source, floor, keep.out]) gl.deleteTexture(t); gl.deleteFramebuffer(fbo); keep = null; }
       },
     };
   };
