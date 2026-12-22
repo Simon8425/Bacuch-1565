@@ -811,21 +811,21 @@ void main(){
       /* and from there on towards the sun: what stands in that way */
       vec2 sun_ = uSunDir.xz / max(uSunDir.y, 0.22) * H_; float hid_ = smoothstep(0.0, 0.22, swardTop(p_ + sun_ * 0.14, off_, lod_) - at_ - 0.14) * 0.62 + smoothstep(0.0, 0.26, swardTop(p_ + sun_ * 0.36, off_, lod_ + 0.5) - at_ - 0.36) * 0.5;
       vec4 tuft_ = textureLod(uFloorB, vec3(p_ / 6.0 + off_, uSward), lod_), knot = g_noise4(p_ * 0.9 + 3.0);
-      float rel_ = at_ / (0.36 + 0.36 * knot.r), in_ = clamp(smoothstep(0.12, 1.05, rel_) * 0.75 + (tuft_.a - 0.5) * 0.95 + 0.06, 0.0, 1.0), along_ = pow(1.0 - clamp(V.y, 0.0, 1.0), 3.0), gust_ = g_gust(p_, uTime), d_ = clamp((tuft_.r - 0.5) * (1.0 + 0.35 * lod_) + 0.5 + (knot.g - 0.5) * 0.5, 0.0, 1.0);
+      float rel_ = at_ / (0.36 + 0.36 * knot.r), in_ = clamp(smoothstep(0.05, 1.05, rel_) * 0.62 + (tuft_.a - 0.5) * 0.70 + 0.20, 0.0, 1.0), along_ = pow(1.0 - clamp(V.y, 0.0, 1.0), 3.0), gust_ = g_gust(p_, uTime), d_ = clamp((tuft_.r - 0.5) * (1.0 + 0.35 * lod_) + 0.5 + (knot.g - 0.5) * 0.5, 0.0, 1.0);
       vec3 leaf_ = g_leafTone(m_, S_), head_ = g_headTone(m_, S_); float l_ = dot(leaf_, vec3(0.3, 0.6, 0.1));
-      vec3 kin_ = mix(mix(vec3(0.72, 1.09, 0.44), vec3(0.80, 1.08, 0.29), smoothstep(0.10, 0.30, d_)), mix(vec3(1.00, 1.03, 0.36), vec3(1.42, 0.95, 0.52), smoothstep(0.74, 0.96, d_)), smoothstep(0.38, 0.66, d_));
+      vec3 kin_ = mix(mix(vec3(0.72, 1.09, 0.44), vec3(0.80, 1.08, 0.29), smoothstep(0.10, 0.30, d_)), mix(vec3(1.00, 1.03, 0.36), vec3(1.22, 0.99, 0.46), smoothstep(0.78, 1.0, d_)), smoothstep(0.38, 0.66, d_));
       float sear_ = smoothstep(0.40, 0.72, g_noise(xz / 11.0 + 97.0) * 0.5 + g_noise(xz / 3.4 + 13.0) * 0.3 + m_.dry * 0.35);      /* whole drifts of it have gone pale and dry */
-      leaf_ = mix(leaf_, kin_ * l_, 0.62) * mix(vec3(1.06, 0.98, 0.94), vec3(1.26, 1.02, 0.84), sear_) * (0.80 + 0.40 * knot.b) * mix(0.56, 1.44, in_) * (1.0 + (gust_ - 0.6) * (crop_ ? 0.30 : 0.18) * smoothstep(0.1, 0.3, H_));
+      leaf_ = mix(leaf_, kin_ * l_, 0.62) * mix(vec3(1.06, 0.98, 0.94), vec3(1.26, 1.02, 0.84), sear_) * (0.80 + 0.40 * knot.b) * mix(0.64, 1.36, in_) * (1.0 + (gust_ - 0.6) * (crop_ ? 0.30 : 0.18) * smoothstep(0.1, 0.3, H_));
       /* last year's blades among them, and what has run to seed above them */
-      leaf_ = mix(leaf_, vec3(0.160, 0.130, 0.068) * mix(0.55, 1.15, in_), smoothstep(0.15, 0.85, tuft_.g + (sear_ - 0.35) * 0.45) * 0.74);
+      leaf_ = mix(leaf_, vec3(0.160, 0.130, 0.068) * mix(0.55, 1.15, in_), smoothstep(0.25, 0.95, tuft_.g + (sear_ - 0.35) * 0.45) * 0.58);
       float ripe_ = crop_ ? 0.25 + 0.75 * in_ : smoothstep(0.5, 1.1, rel_) * (0.14 + 0.55 * along_) * (0.35 + 1.0 * knot.a) * smoothstep(0.14, 0.40, H_);
       vec3 col_ = mix(leaf_, head_, clamp(ripe_, 0.0, 0.92));
       /* the flowers of a drift, as single heads while they can be told apart, then as a blush */
       if (gC_.b > 0.02 && !crop_) { int sp_ = int(g_Cn(xz).a * 7.97); vec3 fl_ = sp_ == 0 || sp_ == 5 ? vec3(0.5, 0.5, 0.44) : sp_ == 1 ? vec3(0.1, 0.16, 0.5) : sp_ == 2 ? vec3(0.5, 0.05, 0.02) : sp_ == 4 ? vec3(0.26, 0.12, 0.36) : vec3(0.5, 0.36, 0.03); float dots_ = smoothstep(0.80, 0.88, g_noise(p_ * 9.7 + 91.0)); col_ = mix(col_, fl_, gC_.b * smoothstep(0.5, 0.9, rel_) * smoothstep(0.40, 0.8, g_noise(xz * 0.9 + 77.0)) * mix(0.04, dots_ * 0.6, near_)); }
       SKSurface s; s.P = vPos + Ng * at_ * H_; s.Ng = Ng; s.N = normalize(Ng * 1.4 + V * 0.5 + vec3(knot.r - 0.5, 0.0, knot.b - 0.5) * 0.6); s.albedo = col_;
       { float off_ = smoothstep(7.0, 38.0, dist); s.albedo = mix(s.albedo, mix(s.albedo, vec3(dot(s.albedo, vec3(0.3, 0.6, 0.1))) * vec3(0.90, 1.04, 0.36), 0.25) * 0.9, off_); }
-      s.rough = 0.95; s.metal = 0.0; s.thin = 0.3 * in_; s.ao = mix(0.22, 1.0, in_);
-      sk_plate(s, mix(0.22, 1.0, in_) * (1.0 - clamp(hid_, 0.0, 1.0) * K_swardHid) * K_swardSun, 4); return;
+      s.rough = 0.95; s.metal = 0.0; s.thin = 0.3 * in_; s.ao = mix(0.40, 1.0, in_);
+      sk_plate(s, mix(0.36, 1.0, in_) * (1.0 - clamp(hid_, 0.0, 1.0) * K_swardHid) * K_swardSun, 4); return;
     }
   }
   if (both_ > 0.995) n = 0.0;
