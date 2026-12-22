@@ -52,7 +52,7 @@ Apple M1 Pro, Ultra, 3024x1800, `__sk.bench(3)` four times, `main` and this bran
 |---|---|---|---|---|
 | `moj` (edge of the woods) | 221 ms | 156 ms | 100 to 45 ms | 37 to 29 ms |
 | `dedina` (village) | 210 ms | 163 ms | 41 to 16 ms | 68 to 61 ms |
-| `okraj` | not in this run | 155 ms | 38 ms | 34 ms |
+| `okraj` | 215 ms | 155 ms | 80 to 38 ms | 43 to 34 ms |
 
 Picture, one frozen frame, sorted against unsorted in the same page: mean dE 0.06 to 0.16 over `moj`, `dedina`, `okraj`, `husty`, `dvor` and `moj` in the evening, sharpness within 0.2 %. The small differences that remain are specks where grass meets ground.
 
