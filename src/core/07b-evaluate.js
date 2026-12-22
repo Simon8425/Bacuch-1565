@@ -309,7 +309,10 @@ vec3 sk_laidOwn(vec3 lit, vec3 g, float top, float into, vec3 V){ const vec3 w =
 /* how much of the full sun a thing really got, read off its light: for the colour of leaves, whatever the maps said */
 float sk_sunShare(vec3 lit, vec3 albedo){ const vec3 w = vec3(0.2126, 0.7152, 0.0722); return smoothstep(0.10, 0.50, dot(lit, w) / max(dot(albedo, w), 0.012) * 3.1416 / max(dot(uSunColor, w), 1e-4)); }
 /* the sun's shadow as the sheet of its own has it (07, GLSL_SUN_OWN), or asked here and now */
-#ifdef SUN_OWN
+#ifdef SOFT_ONLY
+#define SUN_HERE 0.0
+float sk_sunOf(vec3 P, vec3 Ng, float taps){ return 0.0; }      /* the soft light is asked for alone */
+#elif defined(SUN_OWN)
 #define SUN_HERE 0.0
 float sk_sunOf(vec3 P, vec3 Ng, float taps){ vec4 v = texelFetch(uSunSeen, ivec2(gl_FragCoord.xy), 0); sk_terms |= 1; sk_gap = v.g; return v.r; }
 #else
@@ -389,10 +392,10 @@ vec3 evaluateLighting(SKMatter m){
   return vec3(0.0);
 #else
   if (kind == 6) { sk_terms = 127; return sk_checked(sk_fog(s.albedo * 5.0, s.P), 95, s.P); }      /* a flame is its own light */
-  sk_open = sk_nook(s.P, kind >= 10 ? vec3(0.0, 1.0, 0.0) : s.Ng); 
+  sk_open = sk_softOn ? sk_softC.z : sk_nook(s.P, kind >= 10 ? vec3(0.0, 1.0, 0.0) : s.Ng); 
   /* A wall, a beam, a stone, a fence: solid, so nothing comes through it and nothing is thrown about in it as among leaves. In the shade it keeps less than
      half of what the cells say, for those know the yard and not the corner; less still under an eave, between two logs and at the foot of a wall. What looks up at the sky keeps more */
-  sk_house = (kind <= 3 || kind == 13) && uSwap != 40 ? sk_openLand(s.P.xz) * (kind == 0 || kind == 3 ? 1.0 : 0.75) * (1.0 - smoothstep(60.0, 160.0, dist) * 0.5) : 0.0; sk_yard = vec4(0.0); if (sk_house > 0.0) { float seen_; sk_yard = sk_yardLight(s.P, s.Ng, normalize(mix(s.Ng, s.N, 0.55) + s.Ng * 1e-3), seen_); if (uShow == 49) return sk_yard.rgb; }
+  sk_house = (kind <= 3 || kind == 13) && uSwap != 40 ? sk_openLand(s.P.xz) * (kind == 0 || kind == 3 ? 1.0 : 0.75) * (1.0 - smoothstep(60.0, 160.0, dist) * 0.5) : 0.0; sk_yard = vec4(0.0); if (sk_softOn) sk_yard.a = sk_softC.w; else if (sk_house > 0.0) { float seen_; sk_yard = sk_yardLight(s.P, s.Ng, normalize(mix(s.Ng, s.N, 0.55) + s.Ng * 1e-3), seen_); if (uShow == 49) return sk_yard.rgb; }
   if (kind <= 2) { float v_ = sk_open * s.ao, up_ = smoothstep(0.25, 0.75, s.Ng.y); sk_solid = mix(mix(0.30, 0.62, smoothstep(0.08, 0.80, v_)), mix(0.45, 0.90, smoothstep(0.1, 0.8, v_)), up_);
     /* and where it stands on the ground it darkens down to the line where the two touch */
     if (kind == 1) sk_solid = mix(sk_solid, 1.0, 0.35);      /* a stone in the open is round about in light thrown up by the pale earth */
@@ -419,7 +422,7 @@ vec3 evaluateLighting(SKMatter m){
   if (kind == 10 || kind == 11 || kind == 14) { float p_ = dot(s.albedo, vec3(0.2126, 0.7152, 0.0722)); if (p_ > K_leafTop) s.albedo *= pow(K_leafTop / p_, 0.6); }
   float shadow = 0.0; vec3 colour = s.albedo, V = normalize(uCamPos - s.P);
   /* each blade, herb, stone and crumb of ground has its shade from the sky as well, most of all where the sun never comes */
-  if (kind != 7) { vec2 k_ = sk_skyLook(s.P + (kind == 4 ? vec3(0.0, 0.012, 0.0) : s.Ng * 0.008)); sk_skyShade = mix(kind == 4 ? 0.72 : 1.0, kind == 4 ? mix(0.20, 1.55, k_.x) : mix(kind >= 10 ? 0.50 : 0.36, kind >= 10 ? 1.25 : 1.06, k_.x), k_.y); if (uShow == 9) return vec3(k_.x); }
+  if (kind != 7 && !sk_softOn) { vec2 k_ = sk_skyLook(s.P + (kind == 4 ? vec3(0.0, 0.012, 0.0) : s.Ng * 0.008)); sk_skyShade = mix(kind == 4 ? 0.72 : 1.0, kind == 4 ? mix(0.20, 1.55, k_.x) : mix(kind >= 10 ? 0.50 : 0.36, kind >= 10 ? 1.25 : 1.06, k_.x), k_.y); if (uShow == 9) return vec3(k_.x); }
   if (kind >= 10) {
     bool near_ = m.near_, fern = kind == 10 || kind == 14; s.Ng = vec3(0.0, 1.0, 0.0); sk_quick = true; if (kind == 13) sk_sideFill = 0.1;
     float sh = kind == 14 ? sk_shadowFast(s.P + vec3(0.0, 0.05, 0.0)) : sk_sunOf(s.P + vec3(0.0, 0.015, 0.0), s.Ng, fern ? (near_ ? 8.0 : 6.0) : (near_ ? 6.0 : 4.0)), k = own;

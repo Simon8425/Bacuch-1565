@@ -121,7 +121,15 @@ uniform highp sampler2D uSunSeen;
 #endif
 ${SK.GLSL_EVALUATE}
 uniform mediump sampler2D uG0, uG1, uG2; uniform highp sampler2D uGZ; uniform mat4 uBack; uniform mediump sampler2D uFeet; uniform vec4 uFeetAt; ${SK.GLSL_SPOT}
+#ifdef SOFT_ONLY
+layout(location = 0) out vec4 outA; layout(location = 1) out vec4 outB; layout(location = 2) out vec4 outC;
+#else
 out vec4 outColor;
+#endif
+#ifdef SOFT_HERE
+uniform highp sampler2DArray uSoft; uniform vec2 uDeep; uniform float uSoftOn;
+float deep_(ivec2 p){ return uDeep.y / (texelFetch(uGZ, p, 0).r * 2.0 - 1.0 + uDeep.x); }
+#endif
 vec3 unfold(vec2 p){ p = p * 2.0 - 1.0; vec3 n = vec3(p, 1.0 - abs(p.x) - abs(p.y)); float t = max(-n.z, 0.0); n.x += n.x >= 0.0 ? -t : t; n.y += n.y >= 0.0 ? -t : t; return normalize(n); }
 /* The ray a puddle throws back is walked over the picture itself until it passes behind something: fence, grass, tree, house. Only puddles ask, so it costs next to nothing */
 vec4 mirror(vec3 P, vec3 R){
@@ -155,10 +163,35 @@ void main(){
   float family = kind >= 10 ? 8.0 + float(kind) : dot(s.Ng, uSunDir) > -0.05 || s.thin > 0.0 ? 2.0 : 4.0;
   vec2 alike = step(vec2(abs(dFdx(family)), abs(dFdy(family))), vec2(0.5)) * step(vec2(abs(dFdx(dist)), abs(dFdy(dist))), vec2(0.06 + dist * 0.03));
   if (uFeetAt.x < 1e8 && (kind == 3 || kind == 4 || kind == 5 || kind >= 8)) { float k = 1.0 - smoothstep(20.0, 27.0, distance(s.P.xz, uFeetAt.zw)); if (k > 0.0) { float up_ = kind == 3 || uOccOn < 0.5 ? 0.0 : smoothstep(0.04, 0.55, s.P.y - sk_occ(s.P.xz).a); sk_foot = mix(1.0, textureLod(uFeet, (s.P.xz - uFeetAt.xy) / 64.0, 0.0).a, k * (1.0 - up_)); } }
+#ifdef SOFT_ONLY
+  if (kind > 3 || s.thin > 0.0) discard;
+#endif
+#ifdef SOFT_HERE
+  /* THE SOFT LIGHT, BROUGHT UP. Of the four points lit at half the size those count that are the same sort of thing, as deep and turned the same way. What was found there is given this point's own slope and own hollows.
+     Where none is like it (an edge, a post, a stone in the grass) nothing is borrowed: the point works out its own, as every point did before */
+  if (uSoftOn > 0.5 && kind <= 3 && s.thin <= 0.0) {
+    ivec2 t0 = p >> 1, size = textureSize(uSoft, 0).xy; float d = deep_(p), all_ = 0.0, y_ = max(dot(s.albedo, vec3(0.2126, 0.7152, 0.0722)), 0.009); vec4 A_ = vec4(0.0), B_ = vec4(0.0), C_ = vec4(0.0);
+    /* even points were lit themselves, odd ones lie between two */
+    ivec2 odd = p & 1; int many = 1 + odd.x + odd.y + odd.x * odd.y;
+    for (int i = 0; i < many; i++) { ivec2 o = many == 4 ? ivec2(i & 1, i >> 1) : odd * i, t = t0 + o; if (any(greaterThanEqual(t, size))) continue; ivec2 q = t * 2;
+      vec4 c_ = texelFetch(uG2, q, 0); int k_ = int(c_.a * 255.0 + 0.5) & 15; if (k_ != kind || c_.g > 0.0) continue;
+      vec4 b_ = texelFetch(uG1, q, 0); vec3 Ng_ = unfold(b_.zw), N_ = unfold(b_.xy); float turn = dot(Ng_, s.Ng), off = abs(deep_(q) - d) / d; if (turn < 0.90 || off > 0.02) continue;
+      vec4 a_ = texelFetch(uG0, q, 0), S_ = texelFetch(uSoft, ivec3(t, 0), 0); float ao_ = (a_.a - 0.02) / 0.98, n_ = max(dot(N_, s.N), 0.0), w_ = (1.0 - off * 50.0) * n_ * n_ * n_ * n_; if (w_ < 0.05) continue;
+      vec3 a2 = a_.rgb * a_.rgb; float lift = (0.62 + 0.38 * s.N.y) / (0.62 + 0.38 * N_.y);
+      vec3 own = sk_creased(s.ao * S_.a, s.albedo) / max(sk_creased(ao_ * S_.a, a2), vec3(0.05)); own *= pow(clamp(y_ / max(dot(a2, vec3(0.2126, 0.7152, 0.0722)), 0.009), 0.2, 5.0), (kind <= 2 ? -K_houseSoft : -0.5 * K_houseSoft) * sk_openLand(s.P.xz));
+      A_ += vec4(S_.rgb * clamp(own * lift, 0.3, 3.0), S_.a) * w_; B_ += texelFetch(uSoft, ivec3(t, 1), 0) * w_; C_ += texelFetch(uSoft, ivec3(t, 2), 0) * w_; all_ += w_; }
+    if (all_ > 0.12) { sk_softOn = true; sk_softA = A_ / all_; sk_softB = B_ / all_; sk_softC = C_ / all_; }
+  }
+#endif
   SKMatter m; m.s = s; m.kind = kind; m.own = c.b / 0.6; m.dist = dist; m.alike = alike; m.near_ = s.metal > 0.5; m.needle = 0.0; if (kind >= 10) m.s.metal = 0.0;
   /* what the wind moves carries with it how far it has moved */
   if (kind == 7) sk_mirror = mirror(s.P, sk_mirrorRay(s.P, normalize(uCamPos - s.P)));
-  vec2 q = floor(b.zw * 255.0 + 0.5); vec3 lit_ = evaluateLighting(m); outColor = vec4(lit_, uLoom.x > 1 ? clamp(sk_sunSeen, 0.0, 1.0) : kind >= 10 ? 2.0 + q.x * 45.0 + q.y : 1.0);
+  vec2 q = floor(b.zw * 255.0 + 0.5); vec3 lit_ = evaluateLighting(m);
+#ifdef SOFT_ONLY
+  outA = sk_softA; outB = sk_softB; outC = sk_softC;
+#else
+  outColor = vec4(lit_, uLoom.x > 1 ? clamp(sk_sunSeen, 0.0, 1.0) : kind >= 10 ? 2.0 + q.x * 45.0 + q.y : 1.0);
+#endif
 }`;
   /* THE SUN BY ITSELF. Whether the sun reaches a point hardly changes from one picture to the next, and it was asked from the beginning every time, up to seventeen looks at the maps. Now the answer is kept, in a sheet of
      its own at the points the loom works at, and looked for again where the point lay in the last picture (as far off, the same sort of thing, the wind's doing taken back). Then
@@ -306,6 +339,14 @@ vec3 sk_windows(vec3 P, vec3 N, vec3 Ng, vec3 R, float rough, int r, out vec3 sh
 
 /* how much of the on-screen occlusion a surface takes. Grass lowers it: among blades the
    screen sees neighbours everywhere, and in full strength their feet turn black */
+/* THE SOFT LIGHT, handed over (GLSL_SOFT below). A: what falls on a thing from all round, before its own colour, and how deep in a corner it lies. B: what it mirrors of its surroundings, and how much wood stands over it.
+   C: the share of the sky a hand's breadth about it, the short shade of what touches it, how much sky is left between houses, how far the light of the yard is known. sk_softOn: it was handed over for this point */
+vec4 sk_softA = vec4(0.0), sk_softB = vec4(0.0), sk_softC = vec4(0.0);
+#ifdef SOFT_HERE
+bool sk_softOn = false;
+#else
+const bool sk_softOn = false;
+#endif
 float sk_creaseAmount = 1.0, sk_open = 1.0;      /* the second: what share of the sky is left here, between houses (06c) */
 /* to look at one part of the light alone: 1 the sun, 2 all that is not the sun, 3 the dark of creases, 4 the sun's shadow,
    5 how many stops lie between this point in full sun and in shade (a tenth for each).
@@ -562,7 +603,7 @@ vec3 sk_surfaceShadowed(SKSurface s, float shadow){
   vec3 diffuseColor = uGrey > 0.0 ? vec3(uGrey) : s.albedo * (1.0 - s.metal);
   vec3 diffuse = vec3(0.0), specular = vec3(0.0);
   float leafy = smoothstep(0.02, 0.2, s.thin);
-  float creases = mix(1.0, sk_screenAO(s.P), sk_creaseAmount * (1.0 - 0.2 * clamp(s.thin, 0.0, 1.0))); if (s.thin <= 0.02 && uOccOn > 0.5) creases = pow(creases, mix(1.0, 1.4, sk_inWood(s.P.xz)));      /* where one thing stands on another it is dark: foot of a stem, underside of a log */
+  bool soft_ = sk_softOn; float creases; if (soft_) { creases = sk_softA.a; sk_contact = sk_softC.y; sk_gi = vec3(0.0); } else creases = mix(1.0, sk_screenAO(s.P), sk_creaseAmount * (1.0 - 0.2 * clamp(s.thin, 0.0, 1.0))); if (!soft_ && s.thin <= 0.02 && uOccOn > 0.5) creases = pow(creases, mix(1.0, 1.4, sk_inWood(s.P.xz)));      /* where one thing stands on another it is dark: foot of a stem, underside of a log */
   /* Grass in the shade of open land. What a blade hides of the sky from its neighbours was counted by the tuft, by the picture and by the map from above, one upon the other, and blades in the shade went black. Light goes through them and from one to the next: none is ever quite without */
   float blade_ = smoothstep(0.03, 0.12, s.thin) * sk_openLand(s.P.xz); float down_ = 1.0 - s.ao; float lift_ = blade_ * (sk_kind == 10 || sk_kind == 11 || sk_kind == 14 ? 0.0 : 1.0);      /* Leaves of herbs, ferns and bushes have no floor of sky and no third more light in the shade: with them the heart of a plant was as light as its rim, and it stood flat. The sun still dies away down between them (bladeDepth) */
   if (lift_ > 0.0) { s.ao = mix(s.ao, mix(K_bladeLeast, 1.0, s.ao), lift_); creases = mix(creases, mix(K_bladeLeast, 1.0, creases), lift_); }
@@ -576,6 +617,7 @@ vec3 sk_surfaceShadowed(SKSurface s, float shadow){
 #endif
   vec3 R = reflect(-V, s.N), walled_ = vec3(0.0);
   float under_ = 0.0;
+  if (soft_) { under_ = sk_softB.a; diffuse = sk_softA.rgb; specular = sk_softB.rgb; sk_skyShade = sk_softC.x; } else {
   if (roofed > 0.0) {
     /* asked for a step out of the surface, so a wall is lit by what stands before it and not by what is in it */
     vec3 at = s.P + s.Ng * 0.62 + vec3(0.0, 0.2, 0.0); SKWorld w = sk_world(at);
@@ -619,9 +661,13 @@ vec3 sk_surfaceShadowed(SKSurface s, float shadow){
       soft_ = mix(soft_, ray_, sk_yard.a); }
     diffuse = mix(diffuse, soft_, sk_house * roofed * (1.0 - under_)); }
   /* Out in the open the shade is lit by the sky alone and is next to grey, and the sun beside it is warm; under crowns the shade stays green. The other way about, yellow shade and pale sun, the village looked cold and dead (docs/grafika/06) */
-  float out_ = uOccOn > 0.5 ? (1.0 - under_) * (1.0 - sk_inWood(s.P.xz)) : 1.0 - under_; diffuse *= mix(vec3(1.0), vec3(0.965, 0.995, 1.155), K_openCool * out_ * roofed * smoothstep(0.2, 0.45, uSunDir.y) * (1.0 - 0.75 * sk_house * sk_yard.a));
+  }
+  float out_ = uOccOn > 0.5 ? (1.0 - under_) * (1.0 - sk_inWood(s.P.xz)) : 1.0 - under_; if (!soft_) diffuse *= mix(vec3(1.0), vec3(0.965, 0.995, 1.155), K_openCool * out_ * roofed * smoothstep(0.2, 0.45, uSunDir.y) * (1.0 - 0.75 * sk_house * sk_yard.a));
   specular += shine_ * 0.35 * sk_roomGain() * in_ * smoothstep(0.35, 0.85, s.ao * creases) * sk_envBRDF(F0, rough, NoV);
 
+#ifdef SOFT_ONLY
+  sk_softA = vec4(diffuse, creases); sk_softB = vec4(specular, under_); sk_softC = vec4(sk_skyShade, sk_contact, sk_open, sk_yard.a); return vec3(0.0);
+#endif
   /* the sun */
   vec3 rest_ = diffuse, restS_ = specular; vec2 leafage_ = sk_leaves(s.P, uSunDir) * roofed;
   if (leafage_.x > 0.15 && shadow < 0.98) shadow += (1.0 - shadow) * sk_pinholes((uShadowView[0] * vec4(s.P, 1.0)).xy, leafage_.x, uTime, max(distance(uCamPos, s.P) * 0.006, 0.5 - 0.17 * uSunQ)) * smoothstep(2.5, 6.0, sk_gap) * K_fleck * sk_fleckHere(sk_poolRank(s.P, uSunDir)) * mix(0.42, 1.0, smoothstep(0.18, 0.5, uSunDir.y)) * (uShow == 7 ? 0.0 : 1.0);
