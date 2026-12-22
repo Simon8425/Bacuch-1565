@@ -83,7 +83,7 @@ vec3 tr_leafLight(vec3 P, vec3 N, vec3 V, vec3 albedo, float ao, float vis, floa
     /* a broad leaf in the sun is a greyed olive, never lime: crowns measured in the reference are far duller than grass, and the farther the more so */
     h = mix(h, mix(vec3(0.65, 1.0, 0.46), vec3(0.58, 1.0, 0.36), kin), (1.0 - needle) * mix(mix(0.42, 0.62, kin), 0.80, off));      /* that holds for crowns seen from the open; under them the leaf is a full green */ h = mix(h, vec3(0.74, 1.0, 0.62), needle * off * 0.35 * (1.0 - kin));
     /* needles: dull, grey with wax, lighter at the young tips than in the heart */
-    h = mix(h, mix(vec3(0.62, 1.0, 0.46), vec3(0.70, 1.0, 0.42), off), needle * 0.6); q *= mix(1.0, mix(1.22, 1.02, off) + 0.06 * smoothstep(0.35, 0.95, ao), needle);
+    h = mix(h, mix(vec3(0.62, 1.0, 0.46), vec3(0.70, 1.0, 0.42), off), needle * 0.6); q *= mix(1.0, mix(1.22, 1.02, off) + 0.06 * smoothstep(0.35, 0.95, ao) + K_needleTip * (smoothstep(0.30, 0.90, ao) - 0.5), needle);
     albedo = h * q / dot(h, vec3(0.3, 0.6, 0.1)); }
   /* among other crowns a leaf hangs in dim light that has already been through many: it shows dull and dark, the glow is
      left to those the sun finds */
@@ -146,7 +146,7 @@ vec3 tr_leafLight(vec3 P, vec3 N, vec3 V, vec3 albedo, float ao, float vis, floa
   sk_terms |= 16 | 32; vec3 rest_ = lit;      /* its gleam is dimmed by the same shade, and it glows only where the sun gets in */
   /* A tree in the open is light on its sunny side and dim within. The glow through its leaves and the light of the sky knew nothing of how deep a leaf hangs, so an airy birch
      shone alike from rim to heart; and a leaf turned from the sun got nothing at all and stood there black. Now the depth counts for all three, and the sun wraps round a thin leaf */
-  float open_ = (1.0 - among) * (1.0 - vol_), deep_ = mix(1.0, 0.42 + 0.58 * smoothstep(0.08, 0.75, vis), open_); lit *= deep_ * mix(1.0, K_openBody, open_ * smoothstep(9.0, 26.0, far_)); S *= mix(1.0, 0.70, needle * (1.0 - vol_) * (1.0 - 0.6 * among));
+  float open_ = (1.0 - among) * (1.0 - vol_), deep_ = mix(1.0, 0.42 + 0.58 * smoothstep(0.08, 0.75, vis), open_); lit *= deep_ * mix(1.0, K_openBody, open_ * smoothstep(9.0, 26.0, far_)); S *= mix(1.0, K_needleSun, needle * (1.0 - vol_) * (1.0 - 0.6 * among));
   lit += a * S * mix(max(NoL, 0.0) * 0.95 + 0.03, pow(clamp(NoL * 0.55 + 0.45, 0.0, 1.0), 1.5), max(K_farWrap * max(vol_, 0.62 * open_), K_crownCalm * smoothstep(16.0, 44.0, far_)));
   /* Reflection and transmission share the same shadow and the same path through the crown. */
   float lamp = (1.0 - uGlowOff) * vis * shadow * 0.74 * cloud * (clamp(0.20 - NoL * 0.8, 0.0, 0.9) * 0.32 * mix(1.0, K_crownLamp, smoothstep(10.0, 26.0, far_)) + against * 1.95 * (0.4 + 0.6 * smoothstep(0.35, -0.25, NoL))) * (1.0 - 0.6 * needle); if (uShow == 12) return vec3(lamp * 0.5);
