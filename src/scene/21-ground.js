@@ -387,6 +387,10 @@ vec4 g_stand(vec2 xz){ return vec4(textureLod(uGMap, vec3(g_uv(xz), 5.0), 0.0).b
 uniform highp sampler2D uGW;
 uniform vec4 uGWat;
 vec4 g_fine(vec2 xz){ float k = 1.0 - smoothstep(20.0, 27.0, distance(xz, uGWat.zw)); return k <= 0.0 ? vec4(0.0) : textureLod(uGW, (xz - uGWat.xy) / 64.0, 0.0) * k; }
+/* how high the earth is heaped here against a stem or a root (21a, the banks) */
+float g_bank(vec2 xz){ return ${(SK.BANK = 0.075).toFixed(4)} * max(-g_fine(xz).b, 0.0); }
+#else
+float g_bank(vec2 xz){ return 0.0; }
 #endif
 float g_at(ivec2 i){ return texelFetch(uGH, clamp(i, ivec2(0), ivec2(${N - 1})), 0).r; }
 float g_height(vec2 xz, out vec2 slope){
