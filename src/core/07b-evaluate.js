@@ -49,6 +49,7 @@ float tr_deep(vec3 P, float thick){
 /* A crown is a cloud of leaves. vis says how much sun comes through it to this twig, ao how much sky:
    both fall smoothly from the rim to the heart, so light lies on a crown in broad soft masses and not as
    a grain of black and white leaves. The shadow map only adds what other things throw on it */
+float tr_soft = 0.0;      /* sun that goes on through the leaves: what the same way through the crown leaves of light that has already been handed on. Set by who asks (below) */
 vec3 tr_leafLight(vec3 P, vec3 N, vec3 V, vec3 albedo, float ao, float vis, float shadow, float needle, float cloud){
   shadow = mix(shadow, 0.8 * pow(clamp(shadow * 1.25, 0.0, 1.0), K_farDepth), smoothstep(8.0, 22.0, length(P - uCamPos)));      /* a whole spray of leaves is asked at once there, and its mean is grey all through: drawn apart again into lit rims and a dark heart */
   if (uSwap == 13) shadow = min(shadow, sk_shadowLooks(P, N, 8.0));      /* 11 to 16: one suspect at a time taken away (gate 0) */
@@ -157,6 +158,13 @@ vec3 tr_leafLight(vec3 P, vec3 N, vec3 V, vec3 albedo, float ao, float vis, floa
   if (uShow > 12) return uShow == 13 ? a : uShow == 14 ? a * S * max(NoL, 0.0) : uShow == 15 ? rest_ : uShow == 16 ? a * mix(vec3(1.06, 1.22, 0.62), vec3(0.94, 1.10, 0.66), needle) * uSunColor * lamp : uShow == 17 ? vec3(0.5, needle > 0.5 ? 0.5 : 1.0, distance(uCamPos, P) > 300.0 ? 1.0 : 0.0) : sk_ambient(w, P, vec3(0.0, uShow == 18 ? 1.0 : -1.0, 0.0));
   if (uShow == 8) return vec3(sk_seen(rest_ / max(a, vec3(1e-4)) * 0.5));
   if (uShow > 0 && uShow != 6 && uShow != 7) return sk_shown(lit - rest_, rest_, ao, sun, a * uSunColor / 3.14159265 * max(NoL, 0.0));
+  /* THE SUN GOES THROUGH. A leaf passes on about as much as it throws back, and what is handed on goes forward: it fades with the metres of leaves far slower than the straight sun does (the octaves by which clouds
+     are lit: Wrenninge, 2013). Near crowns had only a narrow glow about the sun, a quarter of what a leaf passes, and nothing beyond the first leaf: the rim burned lemon and one step behind it was night. So: a leaf
+     with the sun at its back is lit through, wherever one stands; and the depth of the crown is filled with a soft green light that falls evenly from the sunny side to the lee */
+  if (uSunDir.y > -0.05 && uSwap != 18) { float hang_ = mix(1.0, 0.45, sink_) * mix(1.0, K_leafWood, inw_ * smoothstep(9.0, 32.0, far_)); vec3 S0 = uSunColor * cloud * leafSun_ / 3.14159265 * hang_ * mix(1.0, K_farWood, smoothstep(90.0, 520.0, far_));
+    float first_ = clamp(vis * shadow * 1.1, 0.0, 1.0) * (0.10 + 0.90 * clamp(-NoL, 0.0, 1.0)) * mix(1.0, 0.55, needle) * mix(1.0, sqrt(carve_), 0.5);
+    float next_ = pow(clamp(vis, 0.0, 1.0), 0.42) * clamp(tr_soft, 0.0, 1.0) * (0.35 + 0.65 * smoothstep(0.02, 0.55, ao)) * mix(0.80, 1.55, into_ * into_) * (0.80 + 0.20 * N.y);
+    lit += a * S0 * (vec3(0.98, 1.06, 0.74) * first_ * K_leafPass + mix(vec3(0.52, 0.66, 0.38), vec3(0.42, 0.52, 0.34), needle) * next_ * K_leafOn); }
   /* the wax: a whole group of leaves turned to the sun gleams together */
   vec3 H = normalize(V + uSunDir); float g = max(dot(N, H), 0.0); g *= g; g *= g; g *= g;
   lit += uSunColor * sun * smoothstep(0.35, 0.8, vis) * g * 0.0038 * (1.0 - 0.7 * among) * (1.0 - smoothstep(15.0, 40.0, far_)) * (1.0 - 0.6 * needle) * smoothstep(0.0, 0.3, NoL);
@@ -180,7 +188,7 @@ vec3 tr_crownFar(vec3 P, vec3 N, vec3 V, vec3 albedo, float open, float sun, flo
      receiver so even a neighbour closer than the radius of the crown can occlude it. */
   float high0_ = smoothstep(0.2, 0.9, tall);
   float other = tr_deep(P, 0.55), cloud = sk_cloud(P), NoL = dot(N, uSunDir);
-  float t1 = min(sun, other), t2 = pow(sun, 0.35) * other;
+  float t1 = min(sun, other), t2 = pow(sun, 0.35) * mix(other, pow(max(other, 0.0), 0.45), K_farOn);
   /* the sun comes to a crown among others through holes in the roof: here a bough stands in it whole, the next not at all. The soft look above gives both the mean, and the rows behind one another were one dark felt */
   { float k = K_crownFleck * sk_trueWood(P.xz) * sk_inWood(uCamPos.xz) * smoothstep(0.35, 0.8, among) * (1.0 - smoothstep(120.0, 260.0, d)) * (1.0 - K_poolTear * smoothstep(0.40, 0.85, tall)); float f = sk_poolBough(P, uSunDir); t1 *= mix(1.0, mix(mix(K_poolShade * 1.4, 1.0, f), 0.45 + 1.9 * f, K_poolTwice), k); t1 += K_poolTwice * k * f * 0.30 * K_poolCrown * sun * smoothstep(0.01, 0.20, other + 0.06 * high0_); }
   /* the same as under THE DEPTH OF A CROWN near by: outer leaves of a bough take the sun, the gaps between boughs do not (K_crownCarve), and the whole is held under what burns pale (K_crownMid) */
@@ -373,12 +381,14 @@ vec3 evaluateLighting(SKMatter m){
     float far_c = K_crownFarOn * smoothstep(36.0, 50.0, dist); vec3 far_l = far_c > 0.0 ? tr_crownFar(s.P, s.N, V, s.albedo, s.ao, own, m.needle) : vec3(0.0);
     if (far_c >= 1.0) { sk_terms |= 127; if (uShow == 0) far_l = sk_grassHue(far_l, sk_sunShare(far_l, s.albedo)); return sk_checked(sk_fog(far_l, s.P), 127, s.P); }
 #endif
-    float shadow = kind == 22 ? tr_deep(s.P, 2.4) * (0.28 + 0.54 * smoothstep(0.12, 0.62, s.ao))
+    if (kind == 22) tr_soft = tr_deep(s.P, 2.4);
+    float shadow = kind == 22 ? tr_soft * (0.28 + 0.54 * smoothstep(0.12, 0.62, s.ao))
                               : dist < 7.0 ? -1.0 : tr_deep(s.P, mix(3.2, 3.6, m.needle));
     float vis = kind == 22 ? mix(clamp(s.ao + 0.55 * sqrt(s.ao) * (dot(s.N, uSunDir) - 0.4 * s.N.y), 0.0, 1.0), own, smoothstep(30.0, 80.0, dist)) : own;
     /* before the eyes a leaf takes the shade as the ground does, with a soft edge: asked for its depth in the crown, the squares of the map lay on it like mosaic */
     if (kind != 22 && dist < 11.0) { float soft_ = sk_shadowLooks(s.P + uSunDir * 0.02, dot(s.N, uSunDir) < 0.0 ? -s.N : s.N, 6.0); shadow = shadow < 0.0 ? soft_ : mix(soft_, shadow, smoothstep(7.0, 11.0, dist)); }
     sk_sunSeen = shadow;
+    tr_soft = pow(clamp(kind == 22 ? tr_soft : shadow, 0.0, 1.0), 0.40); if (kind != 22 && dist < 11.0) tr_soft = mix(tr_deep(s.P, 1.25), tr_soft, smoothstep(7.0, 11.0, dist));      /* close by the shade is asked for leaf by leaf and knows no depth: there the map is asked again, by its metres */
     float cloud = sk_cloud(s.P);
     lit = tr_leafLight(s.P, s.N, V, s.albedo, s.ao, vis, shadow, m.needle, cloud);
     /* Sky fill can be bright even on the shaded side. Only direct light warms the leaf. */

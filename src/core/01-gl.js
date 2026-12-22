@@ -109,7 +109,7 @@ float sk_grassCast(float d){ return 1.0 - smoothstep(${SK.GRASS_CAST}.0 - 6.0, $
      Without the extension, and on a first visit, nothing here does anything.   ?recall=0 leaves it out */
   const memory = { on: !/[?&]recall=0/.test(location.search), gl: null, ext: null, made: new Map(), seen: new Set(), queue: [], out: [], list: null, expected: [], recalled: 0, given: 0, sign: '', max: Math.max(2, Math.min(12, Math.floor((navigator.hardwareConcurrency || 4) / 2))) };      /* max: so many at once, half the processor's threads: the three longest take forty seconds each, and the rest must get past them */
   const textKey = (vs, fs) => vs.length + ':' + vs + fs;
-  const build = (gl, vs, fs) => { const compile = (type, body) => { const src = SK.GLSL_HEAD + body, s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return { s, src }; }, p = gl.createProgram(), parts = [compile(gl.VERTEX_SHADER, vs), compile(gl.FRAGMENT_SHADER, fs)]; for (const q of parts) gl.attachShader(p, q.s); gl.linkProgram(p); return { p, parts }; };
+  const build = (gl, vs, fs) => { const compile = (type, body) => { const more = /^#extension [^\n]*\n/.exec(body), src = (more ? SK.GLSL_HEAD.replace('\n', '\n' + more[0]) : SK.GLSL_HEAD) + (more ? body.slice(more[0].length) : body) /* an extension is asked for right after the version, before the first word of the head */, s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return { s, src }; }, p = gl.createProgram(), parts = [compile(gl.VERTEX_SHADER, vs), compile(gl.FRAGMENT_SHADER, fs)]; for (const q of parts) gl.attachShader(p, q.s); gl.linkProgram(p); return { p, parts }; };
   const feed = () => {
     const gl = memory.gl; if (!gl || gl.isContextLost()) { memory.queue.length = 0; memory.out.length = 0; return; }
     memory.out = memory.out.filter((m) => m.p && !gl.getProgramParameter(m.p, memory.ext.COMPLETION_STATUS_KHR));
@@ -235,7 +235,7 @@ float sk_grassCast(float d){ return 1.0 - smoothstep(${SK.GRASS_CAST}.0 - 6.0, $
       const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
       if (!gl) return null;
       if (!gl.getExtension('EXT_color_buffer_float')) return null;
-      gl.getExtension('OES_texture_float_linear');
+      gl.getExtension('OES_texture_float_linear'); SK.earlyDepth = !/[?&]early=0/.test(location.search) && !!gl.getExtension('EXT_conservative_depth');
       /* What is the same over a whole triangle ("flat") WebGL takes from its last corner, Metal from its first: to keep the rule
          the browser writes every index list anew for every draw, here some hundred and seventy megabytes a picture. Told that the first will do, it draws
          straight from what lies on the card. Nothing here differs from corner to corner */

@@ -592,6 +592,12 @@ void main(){
   vTurn = vec4(turn_, stout_, 0.0); vTint = iC.rgb; vFade = iB.zw; vOwn = fract(iC.w);
   { float mean_ = 0.0; for (int i = 0; i < 4; i++) { vec3 c = textureLod(uPicC, vec3((vec2(float(i), 1.0) + 0.5) / ${GRID}.0, vPic.x), 6.0).rgb; mean_ += 0.25 * dot(c * c, vec3(0.3, 0.6, 0.1)); } vPaint = uEggsAt[v].w; vEven = vPaint / max(mean_, 1e-3); }
   vec3 stands_ = vMid + turn(vAt) * wide_ * vExt; stands_.y += dot(on_, stands_.xz - iA.xz); stands_.xz += lean_(code_, stands_.y - iA.y) - lean_m; gl_Position = uViewProj * vec4(stands_, 1.0);
+#ifdef FRONT
+  /* each point of the crown says for itself how far off it is, so the card could not know before the end of the work that another crown stands in front of it, and every hidden tree was worked out whole. The card is said to lie where
+     the crown is nearest to the eye; no point of it is nearer (depth_greater), and what is hidden even there is passed over at once. Where it stands on the screen does not change */
+  if (!fl) { vec4 front_ = uViewProj * vec4(stands_ + normalize(uCamPos - stands_) * vExt * max(stout_, 1.0) * 1.25, 1.0); if (front_.w > 0.1) gl_Position.z = min(gl_Position.z, front_.z / front_.w * gl_Position.w); }
+  vScreen = gl_Position.xyw;
+#endif
 }`;
   const CARD = `
 uniform mediump sampler2DArray uPicC, uPicS; uniform vec3 uFlat; uniform float uTile;
@@ -630,7 +636,7 @@ bool look(vec3 ray, int steps, float edge, out vec3 colour, out vec4 s, out floa
   { vec3 lw = vec3(0.3, 0.6, 0.1); float g_ = clamp(dot(c.rgb, lw) / max(dot(soft, lw), 0.02), 0.55, 1.6); s.a = clamp(s.a * pow(g_, mix(4.0, 2.6, tr_calm)), 0.02, 1.0); }
   deep = clamp((1.0 - 2.0 * s.b - q.z) / den, -1.0, 1.0); return true;
 }`;
-  const FS_CARD = (far) => `
+  const FS_CARD = (far, early) => `${early ? '#extension GL_EXT_conservative_depth : require\nlayout(depth_greater) out highp float gl_FragDepth;\n' : ''}
 ${SK.GLSL_DESK}
 ${RIND}
 ${SK.GLSL_FRAME}
@@ -710,7 +716,8 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
     const VSW = vsOf(true), barkP = P(VSW, FS_BARK.replace('/*SCANS*/', SK.GLSL_SCANS), 'trees-bark'), peltP = P(vsOf(true, true), FS_PELT, 'trees-moss'), sunBarkP = P(VSW, FS_SUN, 'trees-sun-bark'), sunP = P(VS, FS_SUN, 'trees-sun'), sortP = P(SK.GLSL_FULLSCREEN_VS, FS_SORT, 'trees-sort'), lightP = LIGHTS.map((q) => P(...q)), wholeOf = () => wholeP || (wholeP = P(SK.GLSL_FULLSCREEN_VS, FS_LIGHT(0), 'trees-light')); let wholeP = SK.PERF && SK.PERF.wholeCrowns ? P(SK.GLSL_FULLSCREEN_VS, FS_LIGHT(0), 'trees-light') : null;      /* made when a view of the laboratory first asks for it */
     /* leaves in two halves, the depth and then the paint; and the bark for where no bough can reach into a room. SK.perf('treeWhole'): in one, as before (made only when asked for) */
     const leafHalves = [P(VS, only_(FS_LEAF), 'trees-leaves-depth'), P(VS, sure_(FS_LEAF), 'trees-leaves-sure')], barkSure = P(VSW, sure_(FS_BARK.replace('/*SCANS*/', SK.GLSL_SCANS)), 'trees-bark-sure'); let leafP = null; const leafWhole = () => leafP || (leafP = P(VS, FS_LEAF, 'trees-leaves'));
-    const cardP = P(VS_CARD, FS_CARD(false), 'trees-far'), distantP = P(VS_CARD, FS_CARD(true), 'trees-distant'), cardSunP = P(VS_CARD, FS_CARD_SUN, 'trees-far-sun');
+    let cardOld = null; /* Direct3D takes no nearest depth from a program that reads where on the screen it is: told by the corners instead */
+      cardNew = SK.earlyDepth ? P('#define FRONT\nout vec3 vScreen;\n' + VS_CARD, FS_CARD(false, true).replace(/gl_FragCoord/g, 'tr_frag').replace('highp float gl_FragDepth;\n', 'highp float gl_FragDepth;\nin vec3 vScreen; uniform vec2 uScreen; vec4 tr_frag = vec4(0.5);\n').replace('void main(){', 'void main(){ tr_frag.xy = floor((vScreen.xy / vScreen.z * 0.5 + 0.5) * uScreen) + 0.5;'), 'trees-far-early') : null, cardOf = () => cardNew && !SK.NOEARLY ? cardNew : cardOld || (cardOld = P(VS_CARD, FS_CARD(false), 'trees-far')), distantP = P(VS_CARD, FS_CARD(true), 'trees-distant'), cardSunP = P(VS_CARD, FS_CARD_SUN, 'trees-far-sun');
     const unit = (n, target, tex) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(target, tex); };
     const array = (key, srgb, size) => {
       const set = lib.textures, s = SK.pack.stack(gl, { size, layers: set.length, levels: 8, srgb, plain: !srgb /* the lie of every needle: packed it came out 28 to 32 dB, too coarse, and it is small */, aniso: SK.sown && SK.sown('sharp') ? 8 : 4 }); set.forEach((t, i) => s.put(i, t[key])); return s.finish();
@@ -925,7 +932,7 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
           wood.use().set('uAlbedo', 8).set('uSurface', 9); SK.scans.bind(8, 9); SK.GROUND.bind(gl, wood); meshes(wood, 'bark'); clean(); mark('tree leaves'); yield 10; engine.again(true); let nth = 0; unit(8, gl.TEXTURE_2D_ARRAY, engine.textures.albedo); unit(9, gl.TEXTURE_2D_ARRAY, engine.textures.surface);
           unit(13, gl.TEXTURE_2D_ARRAY, texC); unit(14, gl.TEXTURE_2D_ARRAY, texS); for (let i = 0; i < leaves.length; i++) { const p = leaves[i].use().set('uTreeC', 13).set('uTreeS', 14); half(i, leaves.length); for (const w of meshParts(p, 'leaves')) { whole(); yield w * Math.max(2.5, 9 / ++nth) / leaves.length; engine.again(true); half(i, leaves.length); p.use(); } } whole();
         }
-        mark('tree pictures'); for (const p of [cardP, distantP]) p.use().set('uSunAt', frame.sky.sunDir).set('uViewProj', frame.viewProj).set('uCamPos', cam).set('uFlat', NOWHERE).set('uGrain', grain).set('uPicC', 13).set('uPicS', 14).set('uOuter', 1 - (frame.woodish || 0));
+        mark('tree pictures'); const cardP = cardOf(); for (const p of [cardP, distantP]) p.use().set('uSunAt', frame.sky.sunDir).set('uViewProj', frame.viewProj).set('uCamPos', cam).set('uFlat', NOWHERE).set('uGrain', grain).set('uPicC', 13).set('uPicS', 14).set('uOuter', 1 - (frame.woodish || 0)).set('uScreen', engine.size);
         cardP.use(); if (!off.card) { pictures(cardP, 0, PICS); pictures(cardP, 1, PICS + 1); }
         distantP.use(); if (!off.distant) { pictures(distantP, 0, PICS + 2); pictures(distantP, 1, PICS + 3); } if (!off.beyond) beyondMap(distantP, cam);
         clean(); gl.bindVertexArray(null); if (!frame.oneSheet) { mark('tree light'); yield 6; engine.again(true); this.light(frame); } else mark('models');
