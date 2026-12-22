@@ -1,0 +1,385 @@
+diff --git a/src/core/07-lighting.js b/src/core/07-lighting.js
+index 7403b2e..bdbca3f 100644
+--- a/src/core/07-lighting.js
++++ b/src/core/07-lighting.js
+@@ -129,7 +129,7 @@ vec4 mirror(vec3 P, vec3 R){
+   for (int i = 0; i < 30; i++) {
+     float t = 0.05 * pow(1.28, float(i) + j); vec3 q = P + R * t; vec4 c = uViewProj * vec4(q, 1.0); if (c.w <= 0.05) break; vec2 u = c.xy / c.w * 0.5 + 0.5; if (u.x < 0.0 || u.x > 1.0 || u.y < 0.0 || u.y > 1.0) break;
+     ivec2 px = ivec2(u * size); float z = texelFetch(uGZ, px, 0).r; if (z < 0.999999) { vec4 w = uBack * vec4(u * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); w.xyz /= w.w; float behind = distance(uCamPos, q) - distance(uCamPos, w.xyz);
+-      if (behind > 0.0 && behind < (t - was) * 1.6 + 0.10 && w.y > P.y + 0.02) { vec4 a = texelFetch(uG0, px, 0); if (a.a > 0.0) { vec4 b = texelFetch(uG1, px, 0); vec3 n = unfold(b.xy); vec2 e = min(u, 1.0 - u);
++      if (behind > 0.0 && behind < (t - was) * 1.6 + 0.10 && w.y > P.y + 0.02) { vec4 a = texelFetch(uG0, px, 0); if (a.a > 0.0 && texelFetch(uG2, px, 0).a < 0.99) { vec4 b = texelFetch(uG1, px, 0); vec3 n = unfold(b.xy); vec2 e = min(u, 1.0 - u);
+         return vec4(a.rgb * a.rgb * (textureLod(uIrradiance, n, 0.0).rgb * uSkyK * a.a + uSunColor * max(dot(n, uSunDir), 0.0) * 0.45) * 0.9, smoothstep(0.0, 0.06, min(e.x, e.y))); } } }
+     was = t;
+   }
+@@ -144,8 +144,8 @@ float sk_touch(vec3 P, vec3 Ng, vec3 to){
+ }
+ #endif
+ void main(){
+-  ivec2 p = sk_spot(); vec4 a = texelFetch(uG0, p, 0); if (a.a <= 0.0) discard; sk_dry = uLoom.x > 1;
+-  vec4 b = texelFetch(uG1, p, 0), c = texelFetch(uG2, p, 0); float z = texelFetch(uGZ, p, 0).r;
++  ivec2 p = sk_spot(); vec4 a = texelFetch(uG0, p, 0); vec4 c = texelFetch(uG2, p, 0); if (a.a <= 0.0 || c.a > 0.99) discard; sk_dry = uLoom.x > 1;      /* a one there: a tree, which has a light of its own (25b) */
++  vec4 b = texelFetch(uG1, p, 0); float z = texelFetch(uGZ, p, 0).r;
+   vec4 w = uBack * vec4(((vec2(p) + 0.5) / vec2(textureSize(uGZ, 0))) * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
+   int code = int(c.a * 255.0 + 0.5), kind = code & 15; SKSurface s;
+   s.P = w.xyz / w.w; s.albedo = a.rgb * a.rgb; s.ao = (a.a - 0.02) / 0.98; s.N = unfold(b.xy); s.Ng = unfold(b.zw); s.rough = c.r; s.thin = c.g; s.metal = (code & 16) != 0 ? 1.0 : 0.0;
+@@ -836,7 +836,7 @@ vec3 evaluateLighting(SKSurface s){ return evaluateLighting(s, sk_shadowTaps(s.P
+       /* all four maps anew with the next picture */
+       redraw() { for (const s of spotAt) { s[0] = 1e9; s[2] = 1e9; } job = null; },
+       /* something near has moved (a door): the two finest maps are painted anew, a slice a frame */
+-      rooms(p, f) { if (roomTick !== f.tick) { roomTick = f.tick; fillRooms(f.sky); netRooms(f.sky); } p.set('uRoomN', roomN); if (roomN) p.set('uRoomA', rA).set('uRoomB', rB); },
++      rooms(p, f) { if (roomTick !== f.tick) { roomTick = f.tick; fillRooms(f.sky); netRooms(f.sky); } p.set('uRoomN', roomN); if (roomN) p.set('uRoomA', rA).set('uRoomB', rB); return roomN; },
+       touch(h) { slots.forEach((l, i) => { if (l && (!h || l.home === h)) drawn[i] = 0; }); for (const i of [0, 1]) spotAt[i] = [spotAt[i][0] + STEP[i] * 1.05, spotAt[i][1], spotAt[i][2]]; },
+       /* a warm point light. colour linear [r,g,b], flicker 0..1 */
+       point(pos, color, radius, intensity, flicker, o) { const in_ = !!(o && o.home); points.push(Object.assign({ p: pos.slice(), c: color.slice(), in_, r: radius, i: intensity, f: flicker || 0, own: Math.abs(Math.sin(pos[0] * 12.9 + pos[2] * 78.2) * 43758) % 100 }, o)); },
+diff --git a/src/core/08-renderer.js b/src/core/08-renderer.js
+index 36c9323..2191851 100644
+--- a/src/core/08-renderer.js
++++ b/src/core/08-renderer.js
+@@ -697,9 +697,9 @@ void main(){
+         const who_ = (n) => { const W = SK.WHOS || (SK.WHOS = ['?']); let i = W.indexOf(n); if (i < 0) i = W.push(n) - 1; return i; }; SK.who = who_;
+         const draw_ = (c) => { gl.enable(gl.DEPTH_TEST); gl.depthMask(true); noBlend(); SK.WHO = who_(c.name); c.draw(frame); SK.WHO = 0; }, solid = customs.filter((c) => c.visible && c.layer === 'opaque' && c.draw);
+         /* the crowns first: what they hide is never painted */
+-        for (const c of solid) if (c.name === 'trees') { gl.enable(gl.DEPTH_TEST); gl.depthMask(true); noBlend(); SK.WHO = who_(c.name); if (c.steps) yield* c.steps(frame); else c.draw(frame); SK.WHO = 0; }
++        frame.oneSheet = false; for (const c of solid) if (c.name === 'trees') { gl.enable(gl.DEPTH_TEST); gl.depthMask(true); noBlend(); SK.WHO = who_(c.name); if (c.steps) yield* c.steps(frame); else c.draw(frame); SK.WHO = 0; }
+         yield PARTS.crowns; engine.again(false);
+-        mark('models'); engine.plates();
++        mark('models'); if (!frame.oneSheet) engine.plates();      /* the crowns may lie in the same plates (25b, light) */
+         const ready = new Set(); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true); noBlend();
+         for (const obj of visible) {
+           const p = obj.instances ? programs.litInst : programs.lit;
+@@ -726,6 +726,7 @@ void main(){
+           [[L_[1], with_, plain.length], [L_[0], plain, 0]].forEach(([p, boxes, more]) => { if (!boxes.length) return; p.use(); engine.bindFrame(p); p.set('uBack', back); if (own_) { gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, targets.suns[0].tex); p.set('uSunSeen', 9); } { const f = SK.GROUND && SK.GROUND.relief; gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, f ? f.tex : null); p.set('uFeet', 8).set('uFeetAt', f && !SK.NOFEET ? f.at : [1e9, 1e9, 1e9, 1e9]); } engine.light(p, 11, false, boxes, more); });
+         }
+         yield PARTS.light; engine.again(false);
++        if (frame.oneSheet) { mark('tree light'); for (const c of solid) if (c.name === 'trees') c.light(frame); yield 6; engine.again(false); }
+         for (const c of solid) if (!c.plates && c.name !== 'trees') { mark(c.name); draw_(c); engine.now = c.name; yield 0.1; engine.again(false); }      /* a piece each, so that whoever hands the picture over piece by piece (the first pictures, 99-main) never has many new shaders in one */
+ 
+         mark('sky');      /* 3: the sky wherever nothing was drawn */
+diff --git a/src/core/09-post.js b/src/core/09-post.js
+index fde3306..425cb83 100644
+--- a/src/core/09-post.js
++++ b/src/core/09-post.js
+@@ -48,12 +48,13 @@ vec3 ownOpen(vec2 f){ vec3 n = vec3(f.x, 1.0 - abs(f.x) - abs(f.y), f.y); if (n.
+ ${SK.GLSL_FRAME}
+ ${SK.GLSL_LIGHTING}
+ uniform sampler2D uDepth;
+-uniform mat4 uInvViewProj;
+ uniform float uRadius, uProjScale;
+-uniform vec3 uSunView; uniform mat4 uProjM; uniform sampler2D uLitNow; uniform highp sampler3D uNetLit; uniform highp sampler2D uNetFloor, uNetLand; uniform vec4 uNetAt;
++uniform vec3 uSunView; uniform mat3 uOutward; uniform vec4 uSpread; uniform sampler2D uLitNow; uniform highp sampler3D uNetLit; uniform highp sampler2D uNetFloor, uNetLand; uniform vec4 uNetAt;
+ ${GLSL_VIEWPOS}
+ ${GLSL_TILE}
+ uniform highp sampler2D uHalf, uEighth;${GLSL_PICK}
++/* where a point before the eye lies in the picture: the few numbers of the lens that are not nought (uSpread), for this is asked some forty times at every point. uOutward: from the eye's own directions to the valley's */
++vec2 seenAt(vec3 q){ return (q.xy * uSpread.xy + q.z * uSpread.zw) / -q.z * 0.5 + 0.5; }
+ /* a point of the valley at or beside uv: far looks take it from the smallest sheet, near ones from the one half as wide. d beyond all measure: sky */
+ vec3 pointNear(vec2 uv){ ivec2 c = ivec2(uv * vec2(textureSize(uHalf, 0))); float d = texelFetch(uHalf, c, 0).r; return vec3(((vec2(c * 2 + pickOf(c)) + 0.5) / vec2(textureSize(uDepth, 0)) * uLens.xy + uLens.zw) * d, -d); }
+ vec3 pointFar(vec2 uv){ ivec2 e = ivec2(uv * vec2(textureSize(uEighth, 0))), c = e * 4 + pickFar(e); float d = texelFetch(uEighth, e, 0).r; return vec3(((vec2(c * 2 + pickOf(c)) + 0.5) / vec2(textureSize(uDepth, 0)) * uLens.xy + uLens.zw) * d, -d); }
+@@ -120,9 +121,9 @@ void main(){
+   /* Under a tree no sun comes, yet a fern throws a shade there as well: a soft one, from the sky above. From each point four short looks go up and outward
+      through the picture; as many as meet a leaf, so much of the sky is gone */
+   float over_ = 0.0;
+-  if (-P.z < 60.0) { mat3 eye_ = transpose(mat3(uInvViewProj * uProjM)); float far_ = max(0.34, -P.z * 0.035); vec3 from2 = P + N * (0.004 + -P.z * 0.0012);
+-    for (int i = 0; i < UPWAYS_; i++) { float a = (float(i) + turn) * 6.2831853 / float(UPWAYS_); vec3 d2 = eye_ * normalize(vec3(cos(a) * 0.75, 1.0, sin(a) * 0.75)); if (dot(d2, N) < 0.05) continue;
+-      for (int j = 0; j < UPSTEPS_; j++) { float k = (float(j) + fract(turn * 5.0 + float(i) * 0.618)) / float(UPSTEPS_); vec3 q = from2 + d2 * far_ * (k * k * 0.94 + 0.03); vec4 c = uProjM * vec4(q, 1.0); vec2 uv = c.xy / c.w * 0.5 + 0.5; if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) break;
++  if (-P.z < 60.0) { float far_ = max(0.34, -P.z * 0.035); vec3 from2 = P + N * (0.004 + -P.z * 0.0012);
++    for (int i = 0; i < UPWAYS_; i++) { float a = (float(i) + turn) * 6.2831853 / float(UPWAYS_); vec3 d2 = normalize(vec3(cos(a) * 0.75, 1.0, sin(a) * 0.75)) * uOutward; if (dot(d2, N) < 0.05) continue;
++      for (int j = 0; j < UPSTEPS_; j++) { float k = (float(j) + fract(turn * 5.0 + float(i) * 0.618)) / float(UPSTEPS_); vec3 q = from2 + d2 * far_ * (k * k * 0.94 + 0.03); vec2 uv = seenAt(q); if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) break;
+         float gap = viewPos(uDepth, uv).z - q.z; if (gap > 0.003 + -P.z * 0.0009 && gap < 0.10 + far_ * 0.35) { over_ += 1.0 - 0.65 * k; break; } } }
+     over_ *= (1.0 / float(UPWAYS_)) * (1.0 - smoothstep(40.0, 60.0, -P.z)); }
+   float ao = clamp(1.0 - sum / float(NEAR_) * 2.5, 0.0, 1.0) * (1.0 - fine_) * (1.0 - 0.62 * over_);
+@@ -131,7 +132,7 @@ void main(){
+      rises above all that came before it takes that much more of the view away, and sends the light it has itself; what hides behind
+      it sends nothing. The share of a strip of view between two heights is the difference of the squares of their sines. Where most
+      of the view is left open is kept too: from there the light of the sky comes */
+-  float broad = min(uProjScale * 8.0 / -P.z, 0.42), shut = 0.0; vec3 keep_ = vec3(0.0); float topk_ = 0.0; vec3 lean = vec3(0.0), from_ = vec3(0.0); mat3 out_ = mat3(uInvViewProj * uProjM); vec3 Pw = uCamPos + out_ * P, Nw = out_ * N; vec2 net_ = (Pw.xz - uNetAt.xy) * ${(1 / (SK.NEAR_NET.M * SK.NEAR_NET.MC)).toFixed(7)}; float rim_ = uNetAt.w * smoothstep(0.02, 0.14, min(min(net_.x, 1.0 - net_.x), min(net_.y, 1.0 - net_.y)));
++  float broad = min(uProjScale * 8.0 / -P.z, 0.42), shut = 0.0; vec3 keep_ = vec3(0.0); float topk_ = 0.0; vec3 lean = vec3(0.0), from_ = vec3(0.0); vec3 Pw = uCamPos + uOutward * P, Nw = uOutward * N; vec2 net_ = (Pw.xz - uNetAt.xy) * ${(1 / (SK.NEAR_NET.M * SK.NEAR_NET.MC)).toFixed(7)}; float rim_ = uNetAt.w * smoothstep(0.02, 0.14, min(min(net_.x, 1.0 - net_.x), min(net_.y, 1.0 - net_.y)));
+   if (-P.z < 500.0) for (int i = 0; i < WAYS_; i++) {
+     float a = (float(i) + turn) * 6.2831853 / float(WAYS_), top = 0.03, roof = 0.0; vec2 way = vec2(cos(a), sin(a)), dir = way * broad * aspect; float off = fract(turn * 7.0 + float(i) * 0.618);
+     for (int j = 0; j < 6; j++) {
+@@ -144,9 +145,9 @@ void main(){
+     /* one such ray a point, and the sixteen neighbours the blur lays together send theirs into sixteen directions, evenly all round: two a point cost 4.5 ms and looked into two quarters of the round only */
+     if (i == (int(turn * 16.0) & (WAYS_ - 1))) { keep_ = t; topk_ = top; }
+   }
+-  if (rim_ > 0.0 && -P.z < 500.0) { float i_ = float(int(turn * 16.0) & 3), u_ = fract(turn * 5.0 + i_ * 0.3819), e_ = sqrt(mix(topk_ * topk_, 1.0, u_)); from_ = (1.0 - topk_ * topk_) * ray_(Pw + Nw * 0.62, normalize(out_ * (keep_ * sqrt(1.0 - e_ * e_) + N * e_)), fract(turn * 11.0 + i_ * 0.37)); }      /* after the loop, all points at once: sent from within it, each point in another round, the card waited four times */
++  if (rim_ > 0.0 && -P.z < 500.0) { float i_ = float(int(turn * 16.0) & 3), u_ = fract(turn * 5.0 + i_ * 0.3819), e_ = sqrt(mix(topk_ * topk_, 1.0, u_)); from_ = (1.0 - topk_ * topk_) * ray_(Pw + Nw * 0.62, normalize(uOutward * (keep_ * sqrt(1.0 - e_ * e_) + N * e_)), fract(turn * 11.0 + i_ * 0.37)); }      /* after the loop, all points at once: sent from within it, each point in another round, the card waited four times */
+   gi /= float(WAYS_); shut = mix(shut / float(WAYS_), 0.0, smoothstep(300.0, 500.0, -P.z)); ao *= max(1.0 - shut, 0.06);
+-  vec3 bent = mat3(uInvViewProj * uProjM) * normalize(N + lean * (2.0 / float(WAYS_)));
++  vec3 bent = uOutward * normalize(N + lean * (2.0 / float(WAYS_)));
+   bent /= abs(bent.x) + abs(bent.y) + abs(bent.z); vec2 fold_ = bent.y >= 0.0 ? bent.xz : (1.0 - abs(bent.zx)) * vec2(bent.x >= 0.0 ? 1.0 : -1.0, bent.z >= 0.0 ? 1.0 : -1.0);
+   outBounce = vec4(gi, fold_.y); outGather = vec4(gi + from_, rim_);
+   /* blue: the short shadow of small things. A few steps toward the sun through what is on
+@@ -159,7 +160,7 @@ void main(){
+     for (int i = 0; i < SUNLOOKS_; i++) {
+       float k = (float(i) + turn) / float(SUNLOOKS_);
+       vec3 q = from + uSunView * reach * (k * k * 0.92 + 0.02);
+-      vec4 c = uProjM * vec4(q, 1.0); vec2 uv = c.xy / c.w * 0.5 + 0.5;
++      vec2 uv = seenAt(q);
+       if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) break;
+       float gap = viewPos(uDepth, uv).z - q.z;
+       if (gap > 0.003 + -P.z * 0.0009 && gap < 0.05 + reach * 0.2) { shade = 1.0 - k * k * 0.75; break; }
+@@ -684,7 +685,7 @@ void main(){
+       const fbo = SK.glx.framebuffer(gl, () => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0));
+       return { tex, fbo, w, h };
+     };
+-    const invProj = SK.m4.create(), invViewProj = SK.m4.create();
++    const invProj = SK.m4.create();
+     const empty = gl.createVertexArray();
+     const target = (w, h, plain) => {
+       gl.activeTexture(gl.TEXTURE15);
+@@ -770,7 +771,8 @@ void main(){
+           bind(9, scene.color); into(quarter); fourth.use().set('uTex', 9); triangle(); bind(14, eighth.tex);
+           into(own ? aoB : aoA, !own); const was_ = ao; if (own) ao = aoOwn;
+           ao.use(); engine.bindFrame(ao); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); bind(9, quarter.tex); ao.set('uLitNow', 9).set('uHalf', 13).set('uEighth', 14); { const n = SK.NOGATHER ? null : engine.world.seen; engine.lighting.bindTextures(engine.sky, null, engine.world); gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_3D, n ? n.source : null); bind(11, n ? n.floor : null); bind(12, n ? n.land : null); ao.set('uNetLit', 10).set('uNetFloor', 11).set('uNetLand', 12).set('uNetAt', n ? n.at : [0, 0, 0, 0]); }
+-          ao.set('uInvViewProj', SK.m4.invert(invViewProj, frame.viewProj) || invViewProj).set('uDepth', 8).set('uLens', [2 / frame.proj[0], 2 / frame.proj[5], (frame.proj[8] - 1) / frame.proj[0], (frame.proj[9] - 1) / frame.proj[5]]).set('uDeep', [frame.proj[10], frame.proj[14]]).set('uRadius', 0.6).set('uProjScale', frame.proj[5] * 0.5).set('uProjM', frame.proj).set('uSunView', SK.on('contact') ? viewSun(frame) : [9, 0, 0]);
++          { const v = frame.view, p = frame.proj; ao.set('uOutward', [v[0], v[4], v[8], v[1], v[5], v[9], v[2], v[6], v[10]]).set('uSpread', [p[0], p[5], p[8], p[9]]); }
++          ao.set('uDepth', 8).set('uLens', [2 / frame.proj[0], 2 / frame.proj[5], (frame.proj[8] - 1) / frame.proj[0], (frame.proj[9] - 1) / frame.proj[5]]).set('uDeep', [frame.proj[10], frame.proj[14]]).set('uRadius', 0.6).set('uProjScale', frame.proj[5] * 0.5).set('uSunView', SK.on('contact') ? viewSun(frame) : [9, 0, 0]);
+           if (own) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, aoA.tex); ownRound = (ownRound + 0.6180339887) % 1; ao.set('uRound', ownRound).set('uKept', ownWas && seen.ready && !frame.cut ? 1 : 0).set('uLong', desk_('cornerLong')); }
+           triangle(); ao = was_;
+           gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_3D, null); bind(11, null); bind(12, null); bind(13, null); bind(14, null); engine.lighting.unbindShadow(); aoBlur.use().set('uTex', 8);
+diff --git a/src/core/09a-air.js b/src/core/09a-air.js
+index 97477fa..ea230a0 100644
+--- a/src/core/09a-air.js
++++ b/src/core/09a-air.js
+@@ -27,13 +27,13 @@ float noise3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
+   return mix(mix(mix(hash3(i), hash3(i + vec3(1,0,0)), f.x), mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
+              mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x), mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+ float hg(float mu, float g){ return (1.0 - g * g) / (12.566 * pow(1.0 + g * g - 2.0 * g * mu, 1.5)); }
++vec4 eye_; float inside_, eyeWood_;      /* what lies over the eye is one and the same for all the boxes: asked once a column (main) */
+ vec4 fill(vec3 ray, float k, vec3 dir, float phase){
+   vec3 p = uCamPos + ray * air_depth(k); vec4 oc = uOccOn > 0.5 ? sk_occ(p.xz) : vec4(0.0, 0.0, 0.0, uCamPos.y - 1.7); float over = p.y - oc.a;
+   /* how much there is in it. Dust everywhere, thinning out upward; in a wood the damp and the pollen the crowns hold in,
+      in slow drifts; mist that lies on the ground of the valley at dawn */
+   float dust = uAir.x * 0.58 * exp(-max(p.y - uValley.y, 0.0) * 0.0035);      /* the first quarter kilometre is clear summer air: a village seen from a hill does not stand behind milk; the far hills keep their haze (sk_fog) */
+-  vec4 eye_ = uOccOn > 0.5 ? sk_occ(uCamPos.xz) : vec4(0.0); float inside_ = textureLod(uOcc, vec3(uCamPos.xz / 1280.0 + 0.5, 5.0), 0.0).a * (1.0 - smoothstep(0.6, 1.2, (uCamPos.y - eye_.a) / max(eye_.b, 8.0)));
+-  float wood = inside_ * sk_inWood(p.xz) * (1.0 - smoothstep(0.55, 1.15, over / max(oc.b, 5.0))), drift = 1.0;
++  float here_ = sk_inWood(p.xz), wood = inside_ * here_ * (1.0 - smoothstep(0.55, 1.15, over / max(oc.b, 5.0))), drift = 1.0;
+   if (wood > 0.02 || uAir.z > 0.0) drift = noise3(p * vec3(0.085, 0.14, 0.085) + vec3(uTime * 0.05, 0.0, uTime * 0.03)) * 0.65 + noise3(p * 0.27 + vec3(uTime * 0.09, -uTime * 0.02, 3.0)) * 0.35;
+   dust *= 1.0 - 0.65 * wood; float much = dust + uAir.y * wood * mix(0.4, 1.0, smoothstep(40.0, 4.0, uCamPos.y - oc.a)) * (0.75 + 0.5 * drift) + uAir.z * exp(-max(over, 0.0) / 1.6) * smoothstep(0.35, 0.75, drift);
+   if (uValley.x > 0.0002) { vec2 b = p.xz * 0.011 + uTime * vec2(0.006, 0.003); float bank = 0.62 + 0.38 * sin(b.x * 1.7 + 1.4 * sin(b.y * 1.3 + 0.6)) * sin(b.y * 2.3 + 1.1 * sin(b.x * 0.9)) + 0.25 * sin(b.x * 5.1 + b.y * 3.3); much += uValley.x * exp(-max((p.y - uValley.y) / uValley.z, -1.0)) * max(bank, 0.12); }
+@@ -47,7 +47,7 @@ vec4 fill(vec3 ray, float k, vec3 dir, float phase){
+      part is made more, the shade between them stays clear, so it is never a veil */
+   float sun = sk_shadowFast(p), beam_ = 0.0, under_ = 0.0, needle_ = 0.5; vec3 leaf_ = vec3(0.0);
+   if (wood > 0.05) { vec2 k_ = sk_leaves(p, uSunDir); under_ = smoothstep(0.3, 1.6, k_.x); needle_ = k_.y / max(k_.x, 0.05); if (k_.x > 0.15 && sun < 0.99) { beam_ = sk_pinholes((uShadowView[0] * vec4(p, 1.0)).xy, k_.x, uTime, 0.3) * sk_fleckHere(sk_poolRank(p, uSunDir)); leaf_ = vec3(dot(sk_canopy(k_), vec3(0.3, 0.6, 0.1))) * vec3(0.94, 1.0, 0.90) * 0.3; } }
+-  sun = max(sun, beam_) * sk_cloud(p); vec3 around = sk_airLight(sk_world(p), p); around = mix(vec3(dot(around, vec3(0.3, 0.5, 0.2))) * vec3(0.90, 1.0, 1.10), around, 0.15) * mix(1.0, mix(0.35, 0.60, deep_), smoothstep(0.02, 0.4, wood)); around = mix(around, vec3(dot(around, vec3(0.3, 0.5, 0.2))) * vec3(0.80, 0.98, 1.20), 0.9 * deep_);      /* in the shade of a wood the air is clear and dark: what is seen of it is the sun in it */
++  sun = max(sun, beam_) * sk_cloud(p); vec3 about_ = sk_airLight(sk_world(p), p), around = about_; around = mix(vec3(dot(around, vec3(0.3, 0.5, 0.2))) * vec3(0.90, 1.0, 1.10), around, 0.15) * mix(1.0, mix(0.35, 0.60, deep_), smoothstep(0.02, 0.4, wood)); around = mix(around, vec3(dot(around, vec3(0.3, 0.5, 0.2))) * vec3(0.80, 0.98, 1.20), 0.9 * deep_);      /* in the shade of a wood the air is clear and dark: what is seen of it is the sun in it */
+   vec3 L = uSunColor * (vec3(sun) * (1.0 + 0.80 * uBeam * wood * under_ * smoothstep(3.0, 14.0, air_depth(k))) * mix(1.0, smoothstep(0.5, 7.0, air_depth(k)) * K_beam, wood) + leaf_ * (1.0 - sun) * wood) * clamp(phase, 0.085 * deep_, mix(9.0, K_shaft, wood)) * mix(1.0, mix(K_airSide, 1.0, smoothstep(0.15, 0.80, dot(normalize(dir), uSunDir))), wood) * mix(wood, 1.0, max(off_, uNearAir)) + around * mix(clear_, 0.34 * K_airDeep, deep_);
+   /* and here the same: toward the sun the air is gold, away from it blue; under spruces bluer, under beech and oak greener */
+   { float mu_ = dot(normalize(dir), uSunDir), conifer_ = wood > 0.05 ? clamp(needle_, 0.0, 1.0) : 0.5; L *= sk_airHue(max(mu_, 0.0), sun) * mix(vec3(1.0), mix(vec3(0.98, 1.02, 0.97), vec3(0.97, 0.99, 1.05), conifer_), wood); }
+@@ -65,14 +65,15 @@ vec4 fill(vec3 ray, float k, vec3 dir, float phase){
+  + R_ * vec3(1.16, 1.0, 0.72), in_); }
+   /* and the air itself, in the shade of the wood: from a dozen steps on it lies before the stems, the green of the light that is under leaves, and lifts their
+      black a little, row behind row. It is no mist: the sun does not show in it */
+-  float far_ = smoothstep(55.0, 150.0, air_depth(k)), row_ = 0.0009 * wood * smoothstep(34.0, 90.0, air_depth(k)) * (1.0 + 0.9 * far_) * (1.0 - in_); vec3 hush_ = dot(sk_airLight(sk_world(p), p), vec3(0.3, 0.5, 0.2)) * mix(vec3(0.63, 1.0, 0.72) * 0.26, vec3(0.84, 0.98, 0.98) * 1.05 * K_airDeep, far_);      /* olive gold toward the sun, deep blue green away from it */
+-  { float away_ = smoothstep(0.35, -0.5, dot(normalize(dir), uSunDir)) * wood * (1.0 - in_); float r_ = 0.0016 * K_rowAir * away_ * smoothstep(12.0, 45.0, air_depth(k)); hush_ = mix(hush_, dot(sk_airLight(sk_world(p), p), vec3(0.3, 0.5, 0.2)) * mix(vec3(0.97, 1.0, 0.98), vec3(0.82, 0.98, 1.16), K_airBlue) * 0.9 * K_airDeep, r_ / max(r_ + row_, 1e-6)); row_ += r_; }
++  float far_ = smoothstep(55.0, 150.0, air_depth(k)), row_ = 0.0009 * wood * smoothstep(34.0, 90.0, air_depth(k)) * (1.0 + 0.9 * far_) * (1.0 - in_); vec3 hush_ = dot(about_, vec3(0.3, 0.5, 0.2)) * mix(vec3(0.63, 1.0, 0.72) * 0.26, vec3(0.84, 0.98, 0.98) * 1.05 * K_airDeep, far_);      /* olive gold toward the sun, deep blue green away from it */
++  { float away_ = smoothstep(0.35, -0.5, dot(normalize(dir), uSunDir)) * wood * (1.0 - in_); float r_ = 0.0016 * K_rowAir * away_ * smoothstep(12.0, 45.0, air_depth(k)); hush_ = mix(hush_, dot(about_, vec3(0.3, 0.5, 0.2)) * mix(vec3(0.97, 1.0, 0.98), vec3(0.82, 0.98, 1.16), K_airBlue) * 0.9 * K_airDeep, r_ / max(r_ + row_, 1e-6)); row_ += r_; }
+   vec4 air_ = vec4(L * much, mix(much * mix(mix(clear_, 0.75, deep_), 1.0, in_), much, 0.15)); if (row_ > 0.0) air_ += vec4(hush_ * row_, row_); air_ *= mix(1.0, K_woodAir, wood) * mix(1.0, 0.93, wood * smoothstep(25.0, 70.0, air_depth(k)));      /* the far air of a wood a shade thinner (asked for, 15 December) */
+   /* the open air between here and there, the same clean air everywhere, thinning out upward. In a wood there is less of it to see: there the sky does not light it */
+-  float veil_ = mix(K_veil, 1.3, sk_inWood(uCamPos.xz)) * mix(K_openVeil, 1.0, max(inside_, sk_inWood(p.xz))) * HAZE * exp(-max(p.y - uValley.y, 0.0) * 0.005) * smoothstep(5.0, 30.0, air_depth(k)) * (1.0 - mix(0.25, 1.0 - K_airWood, inside_) * sk_inWood(p.xz) * (1.0 - smoothstep(0.55, 1.15, over / max(oc.b, 5.0)))) * (1.0 - in_) * mix(1.0, 0.92, inside_ * sk_inWood(p.xz));
++  float veil_ = mix(K_veil, 1.3, eyeWood_) * mix(K_openVeil, 1.0, max(inside_, here_)) * HAZE * exp(-max(p.y - uValley.y, 0.0) * 0.005) * smoothstep(5.0, 30.0, air_depth(k)) * (1.0 - mix(0.25, 1.0 - K_airWood, inside_) * here_ * (1.0 - smoothstep(0.55, 1.15, over / max(oc.b, 5.0)))) * (1.0 - in_) * mix(1.0, 0.92, inside_ * here_);
+   return air_ + vec4(sk_under((sk_hazeLight(normalize(dir)) * mix(1.0, mix(0.35, 1.12, sun), K_airShade) + uSunColor * sun * clamp(phase - 0.05, 0.0, 0.6) * 0.07) * sk_airHue(max(dot(normalize(dir), uSunDir), 0.0), sun), normalize(dir), 0.70) * veil_, veil_);
+ }
+ void main(){
++  eye_ = uOccOn > 0.5 ? sk_occ(uCamPos.xz) : vec4(0.0); inside_ = textureLod(uOcc, vec3(uCamPos.xz / 1280.0 + 0.5, 5.0), 0.0).a * (1.0 - smoothstep(0.6, 1.2, (uCamPos.y - eye_.a) / max(eye_.b, 8.0))); eyeWood_ = sk_inWood(uCamPos.xz);
+   vec4 far_ = uInvViewProj * vec4(vUv * 2.0 - 1.0 + uDice.xy, 1.0, 1.0); vec3 ray = far_.xyz / far_.w - uCamPos; ray /= max(dot(ray, uAhead), 1e-4); vec3 dir = normalize(ray); float mu = dot(dir, uSunDir), phase = mix(hg(mu, uAir.w), hg(mu, 0.15), 0.35);
+   vec4 c0 = uInvViewProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); vec3 mid = c0.xyz / c0.w - uCamPos; mid /= max(dot(mid, uAhead), 1e-4); float dice = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uDice.z);
+   vec4 q[${ROWS}];
+diff --git a/src/scene/25b-trees.js b/src/scene/25b-trees.js
+index 0c4dda0..81ffd4e 100644
+--- a/src/scene/25b-trees.js
++++ b/src/scene/25b-trees.js
+@@ -192,6 +192,9 @@ void main(){
+   gl_Position = uViewProj * vec4(world, 1.0);
+ }`;
+   const VS = vsOf(false);
++  /* A shader that may throw a point away (discard) keeps the card from finding out what hides what before it paints, so leaves and boughs behind others were painted in full and painted over. Taken in two halves
++     the same text costs each point of the screen one painting. only_: the question whether anything is there at all, for the depth alone. sure_: the whole text without the throwing away, for where that is settled already */
++  const only_ = (fs) => fs.slice(0, fs.lastIndexOf('discard;') + 8).replace(/layout\(location = \d\) out vec4 g\d;/g, '') + '\n}', sure_ = (fs) => fs.replace(/\bdiscard\b/g, '{}');
+   /* the pixels a tree shares with its next level while one gives way to the other */
+   const FADE = `
+ flat in vec2 vFade;
+@@ -410,8 +413,8 @@ uniform mediump sampler2D uG0, uG1, uG2; uniform highp sampler2D uGZ; uniform ma
+ out vec4 outColor;
+ void main(){
+   ivec2 p = sk_spot(); vec4 a = texelFetch(uG0, p, 0); float z = texelFetch(uGZ, p, 0).r; sk_dry = uLoom.x > 1;
+-  vec4 w = uBack * vec4(((vec2(p) + 0.5) / vec2(textureSize(uGZ, 0))) * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); vec3 P = w.xyz / w.w, across_ = dFdx(P), upward_ = dFdy(P); if (a.a <= 0.0) discard;
+-  vec4 b = texelFetch(uG1, p, 0), c = texelFetch(uG2, p, 0); vec3 V = normalize(uCamPos - P), N = tr_open(b.xy), albedo = a.rgb * a.rgb, lit;
++  vec4 w = uBack * vec4(((vec2(p) + 0.5) / vec2(textureSize(uGZ, 0))) * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); vec3 P = w.xyz / w.w, across_ = dFdx(P), upward_ = dFdy(P); vec4 c = texelFetch(uG2, p, 0); if (a.a <= 0.0 || c.a < 0.99) discard;      /* only trees write a one there */
++  vec4 b = texelFetch(uG1, p, 0); vec3 V = normalize(uCamPos - P), N = tr_open(b.xy), albedo = a.rgb * a.rgb, lit;
+   float code = floor(b.w * 255.0 + 0.5), kind = floor(code / 64.0), own = (code - kind * 64.0) / 63.0;
+   SKMatter m; m.s.metal = 0.0; m.s.thin = 0.0; m.s.P = P; m.s.N = m.s.Ng = N; m.s.albedo = albedo; m.s.rough = 0.9; m.s.ao = a.a; m.dist = distance(uCamPos, P); m.alike = vec2(0.0); m.near_ = false; m.own = b.z;
+   if (kind > 2.5) { m.kind = 22; m.needle = step(0.5, own); } else if (kind > 0.5) { m.kind = 20; m.needle = kind - 1.0; }
+@@ -533,6 +536,15 @@ vec3 back(vec3 v){ return vec3(turn_.x * v.x - turn_.y * v.z, v.y, turn_.y * v.x
+ vec2 lean_(float code, float y){ if (code < 1681.5) return vec2(0.0); y = max(y, 0.0); return (vec2(mod(code - 1682.0, 29.0), floor((code - 1682.0) / 29.0)) - 14.0) * 0.006 * (y - 3.0 * (1.0 - exp(-y / 3.0))); }
+ vec2 lie_(float code){ return code < 0.5 || code > 1681.5 ? vec2(0.0) : (vec2(mod(code - 1.0, 41.0), floor((code - 1.0) / 41.0)) - 20.0) * 0.04; }
+ ${VIEW}
++flat out vec2 vWhich; flat out mat3 vSide;      /* that picture, and how it was turned: the same for the whole tree, so it is settled here and not at every point of it */
++/* Which of the three nearest pictures a tree shows. They are taken some way apart and do not lie
++   over one another: mixed in one crown, by patches or by chance, they smear it sideways. So a tree shows
++   one picture, whole and sharp, and each changes it at another moment, within a step or two */
++vec2 whichOf(vec3 eye){
++  float e = asin(clamp(normalize(eye).y, 0.0, 1.0)); vec3 r = ringOf(e + (fract(vOwn * 13.7) - 0.5) * 0.16);
++  float n = r.x + mod(floor(atan(eye.z, eye.x) / 6.2831853 * r.y + 0.5 + (fract(vOwn * 31.3) - 0.5) * 0.3), r.y); return vec2(mod(n, ${GRID}.0), floor(n / ${GRID}.0));
++}
++invariant gl_Position;      /* asked in two halves (only_, sure_): both must land on the same depth */
+ void main(){
+   stout_ = length(iB.xy); turn_ = iB.xy / stout_; vec3 wide_ = vec3(stout_, 1.0, stout_);
+   int v = int(floor(iC.w)); vec4 ball = uBalls[v], wide = uWide[v];
+@@ -545,13 +557,14 @@ void main(){
+   vec2 trim = min(vec2(1.0), vec2(wide.x, wide.y * sqrt(1.0 - up * up) + wide.x * up) * 1.04 + 0.01);
+   vFlat = aQuad * trim * zoom; vAt = basis(vEye) * vec3(vFlat, 0.0); vFlat *= vExt;
+   vTurn = vec4(turn_, stout_, 0.0); vTint = iC.rgb; vFade = iB.zw; vOwn = fract(iC.w);
++  vWhich = whichOf(vEye); vSide = transpose(basis(sideOf(vWhich)));
+   { float mean_ = 0.0; for (int i = 0; i < 4; i++) { vec3 c = textureLod(uPicC, vec3((vec2(float(i), 1.0) + 0.5) / ${GRID}.0, vPic.x), 6.0).rgb; mean_ += 0.25 * dot(c * c, vec3(0.3, 0.6, 0.1)); } vPaint = uEggsAt[v].w; vEven = vPaint / max(mean_, 1e-3); }
+   vec3 stands_ = vMid + turn(vAt) * wide_ * vExt; stands_.y += dot(on_, stands_.xz - iA.xz); stands_.xz += lean_(code_, stands_.y - iA.y) - lean_m; gl_Position = uViewProj * vec4(stands_, 1.0);
+ }`;
+   const CARD = `
+ uniform mediump sampler2DArray uPicC, uPicS; uniform vec3 uFlat; uniform float uTile;
+ in vec3 vAt; in vec2 vFlat;
+-flat in vec3 vEye, vMid; flat in vec4 vTurn; flat in float vExt, vEven; flat in vec3 vTint; flat in float vOwn; flat in vec2 vPic, vReach; flat in vec4 vEgg, vEggAt; flat in float vPaint;
++flat in vec3 vEye, vMid; flat in vec4 vTurn; flat in float vExt, vEven; flat in vec3 vTint; flat in float vOwn; flat in vec2 vPic, vReach; flat in vec4 vEgg, vEggAt; flat in float vPaint; flat in vec2 vWhich; flat in mat3 vSide;
+ ${OCT}
+ ${VIEW}
+ ${CHANCE}
+@@ -560,16 +573,9 @@ float tr_calm = 0.0;      /* 0: leaves, 1: the crown as one soft body (set by wh
+ vec3 turn(vec3 v){ return vec3(vTurn.x * v.x + vTurn.y * v.z, v.y, -vTurn.y * v.x + vTurn.x * v.z); }
+ vec3 back(vec3 v){ return vec3(vTurn.x * v.x - vTurn.y * v.z, v.y, vTurn.y * v.x + vTurn.x * v.z); }
+ vec2 coord(vec2 id, vec2 xy){ return (id + clamp(xy * 0.5 + 0.5, vec2(0.6 / uTile), vec2(1.0 - 0.6 / uTile))) / ${GRID}.0; }
+-/* Which of the three nearest pictures a tree shows. They are taken some way apart and do not lie
+-   over one another: mixed in one crown, by patches or by chance, they smear it sideways. So a tree shows
+-   one picture, whole and sharp, and each changes it at another moment, within a step or two */
+-vec2 whichOf(vec3 eye){
+-  float e = asin(clamp(normalize(eye).y, 0.0, 1.0)); vec3 r = ringOf(e + (fract(vOwn * 13.7) - 0.5) * 0.16);
+-  float n = r.x + mod(floor(atan(eye.z, eye.x) / 6.2831853 * r.y + 0.5 + (fract(vOwn * 31.3) - 0.5) * 0.3), r.y); return vec2(mod(n, ${GRID}.0), floor(n / ${GRID}.0));
+-}
+ /* what the eye meets there. rgb, and where */
+ bool look(vec3 ray, int steps, float edge, out vec3 colour, out vec4 s, out float deep){
+-  vec2 id = whichOf(vEye); mat3 f = transpose(basis(sideOf(id))); vec3 q = f * vAt, v = f * ray; float den = max(0.35, v.z);
++  vec2 id = vWhich; mat3 f = vSide; vec3 q = f * vAt, v = f * ray; float den = max(0.35, v.z);
+   float px = length(fwidth(vAt)) * 0.5 / ${GRID}.0 * mix(0.46, 0.55, tr_calm); vec2 gx = vec2(px, 0.0), gy = vec2(0.0, px); vec2 xy = q.xy; float z = 0.0;
+   /* the picture is bent to the eye by the round shape of the crown only: bent by the depth of every leaf, as it
+      was, the crown is torn into streaks */
+@@ -660,8 +666,8 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
+     const { gl, engine } = ctx, T = lib.trees, V = T.length, M = SK.m4, needled = (t) => (t.species === 4 || t.species === 5 ? 1 : 0);
+     if (V > MAX) throw new Error('more kinds of tree than the shader has room for');
+     const P = (vs, fs, name) => new SK.Program(gl, vs, fs, name), plain = 'layout(location = 0) in vec2 aQuad; void main(){ gl_Position = vec4(aQuad, 0.0, 1.0); }';
+-    const leafP = P(VS, FS_LEAF, 'trees-leaves'), VSW = vsOf(true), barkP = P(VSW, FS_BARK.replace('/*SCANS*/', SK.GLSL_SCANS), 'trees-bark'), peltP = P(vsOf(true, true), FS_PELT, 'trees-moss'), sunBarkP = P(VSW, FS_SUN, 'trees-sun-bark'), sunP = P(VS, FS_SUN, 'trees-sun'), lightP = P(SK.GLSL_FULLSCREEN_VS, FS_LIGHT, 'trees-light');
+-    const cardP = P(VS_CARD, FS_CARD(false), 'trees-far'), distantP = P(VS_CARD, FS_CARD(true), 'trees-distant'), cardSunP = P(VS_CARD, FS_CARD_SUN, 'trees-far-sun');
++    const BARK_ = FS_BARK.replace('/*SCANS*/', SK.GLSL_SCANS), leafP = P(VS, FS_LEAF, 'trees-leaves'), leafOnlyP = P(VS, only_(FS_LEAF), 'trees-leaves-depth'), leafSureP = P(VS, sure_(FS_LEAF), 'trees-leaves-sure'), VSW = vsOf(true), barkP = P(VSW, BARK_, 'trees-bark'), barkSureP = P(VSW, sure_(BARK_), 'trees-bark-sure'), peltP = P(vsOf(true, true), FS_PELT, 'trees-moss'), sunBarkP = P(VSW, FS_SUN, 'trees-sun-bark'), sunP = P(VS, FS_SUN, 'trees-sun'), lightP = P(SK.GLSL_FULLSCREEN_VS, FS_LIGHT, 'trees-light');
++    const cardP = P(VS_CARD, FS_CARD(false), 'trees-far'), distantP = P(VS_CARD, FS_CARD(true), 'trees-distant'), distantOnlyP = P(VS_CARD, only_(FS_CARD(true)), 'trees-distant-depth'), distantSureP = P(VS_CARD, sure_(FS_CARD(true)), 'trees-distant-sure'), cardSunP = P(VS_CARD, FS_CARD_SUN, 'trees-far-sun');
+     const unit = (n, target, tex) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(target, tex); };
+     const array = (key, srgb, size) => {
+       const set = lib.textures, tex = gl.createTexture(); unit(15, gl.TEXTURE_2D_ARRAY, tex);
+@@ -830,7 +836,7 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
+       name: 'trees', layer: 'opaque', castShadow: true, sliced: true,
+       draw(frame) { for (const _ of this.steps(frame)); },
+       *steps(frame) {
+-        const cam = frame.camPos, k = SK.clamp(((frame.lod || frame.proj)[5] || 1.73) / 1.73, 0.85, 2.4), off = SK.OFF || {}, only = SK.treeLevel;      /* treeLevel 0..2: everything at one level, to compare them */
++        const cam = frame.camPos, k = SK.clamp(((frame.lod || frame.proj)[5] || 1.73) / 1.73, 0.85, 2.4), off = SK.OFF || {}, was_ = SK.WAS || {}, only = SK.treeLevel;      /* treeLevel 0..2: everything at one level, to compare them */
+         focal = (frame.lod || frame.proj)[5] * engine.size[1] * 0.5; SK.crownBricks.bind(gl, frame.sky); planesOf(frame.viewProj); begin(); last.near = last.mid = last.far = 0;
+         clock = frame.time; round++;
+         for (const c of cells) c.d = Math.hypot(c.x - cam[0], c.y - cam[1], c.z - cam[2]) - c.r; nearFirst(cells);
+@@ -860,20 +866,25 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
+         }
+         tally = 0; drawn = 0; hand();
+         const still = frame.aa !== 'temporal', step = still || frame.cut ? 0 : frame.dt || 0, grain = still ? 0 : (frame.tick % 32) * 5.588238;      /* the dice of every leaf's edge fall anew each picture: thrown once for good they stood on the screen as a raster of dots no smoothing could take away */
+-        gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LESS); clean(); engine.plates();
++        gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LESS); clean(); engine.plates(); frame.oneSheet = !was_.one && !off.light && engine.loom()[0] === 1;
+         TOWARD[0] = cam[0]; TOWARD[1] = cam[1]; TOWARD[2] = cam[2]; TOWARD[3] = 1;
+-        for (const p of [barkP, leafP, peltP]) p.use().set('uSunAt', frame.sky.sunDir).set('uViewProj', frame.viewProj).set('uCamPos', cam).set('uTime', frame.time).set('uWind', frame.wind).set('uStep', step).set('uGrain', grain).set('uScreen', engine.size).set('uStill', 0).set('uFace', SK.treeFace).set('uToward', TOWARD);
+-        for (const p of [barkP, leafP]) { p.use(); engine.lighting.rooms(p, frame); }
++        const woods = [barkP, barkSureP], leaves = was_.leaf ? [leafP] : [leafOnlyP, leafSureP], away = was_.away ? [distantP] : [distantOnlyP, distantSureP]; for (const p of [...woods, ...leaves, peltP]) p.use().set('uSunAt', frame.sky.sunDir).set('uViewProj', frame.viewProj).set('uCamPos', cam).set('uTime', frame.time).set('uWind', frame.wind).set('uStep', step).set('uGrain', grain).set('uScreen', engine.size).set('uStill', 0).set('uFace', SK.treeFace).set('uToward', TOWARD);
++        let indoors = 0; for (const p of [...woods, ...leaves]) { p.use(); indoors = engine.lighting.rooms(p, frame); }
++        const wood = indoors || was_.bark ? barkP : barkSureP;      /* only by a house can a bough reach into a room and be cut there */
++        /* the depth first and nothing else, then the paint where the depth is the very same */
++        const half = (i, of) => { if (of < 2) return; gl.colorMask(!!i, !!i, !!i, !!i); gl.depthMask(!i); gl.depthFunc(i ? gl.EQUAL : gl.LESS); }, whole = () => { gl.colorMask(true, true, true, true); gl.depthMask(true); gl.depthFunc(gl.LESS); };
+         let told = 0; const mark = (n) => { engine.stats.triangles += tally - told; told = tally; engine.prof.mark(n); }; mark('tree bark'); if (!off.mesh) {
+-          barkP.use().set('uAlbedo', 8).set('uSurface', 9); SK.scans.bind(8, 9); SK.GROUND.bind(gl, barkP); meshes(barkP, 'bark'); clean(); mark('tree leaves'); yield 10; engine.again(true); let nth = 0; unit(8, gl.TEXTURE_2D_ARRAY, engine.textures.albedo); unit(9, gl.TEXTURE_2D_ARRAY, engine.textures.surface);
+-          leafP.use().set('uTreeC', 13).set('uTreeS', 14); unit(13, gl.TEXTURE_2D_ARRAY, texC); unit(14, gl.TEXTURE_2D_ARRAY, texS); for (const w of meshParts(leafP, 'leaves')) { yield w * Math.max(2.5, 9 / ++nth); engine.again(true); leafP.use(); }
++          wood.use().set('uAlbedo', 8).set('uSurface', 9); SK.scans.bind(8, 9); SK.GROUND.bind(gl, wood); meshes(wood, 'bark'); clean(); mark('tree leaves'); yield 10; engine.again(true); let nth = 0; unit(8, gl.TEXTURE_2D_ARRAY, engine.textures.albedo); unit(9, gl.TEXTURE_2D_ARRAY, engine.textures.surface);
++          unit(13, gl.TEXTURE_2D_ARRAY, texC); unit(14, gl.TEXTURE_2D_ARRAY, texS); for (let i = 0; i < leaves.length; i++) { const p = leaves[i].use().set('uTreeC', 13).set('uTreeS', 14); half(i, leaves.length); for (const w of meshParts(p, 'leaves')) { whole(); yield w * Math.max(2.5, 9 / ++nth) / leaves.length; engine.again(true); half(i, leaves.length); p.use(); } } whole();
+         }
+-        mark('tree pictures'); for (const p of [cardP, distantP]) p.use().set('uSunAt', frame.sky.sunDir).set('uViewProj', frame.viewProj).set('uCamPos', cam).set('uFlat', NOWHERE).set('uGrain', grain).set('uPicC', 13).set('uPicS', 14).set('uOuter', 1 - (frame.woodish || 0));
++        mark('tree pictures'); for (const p of [cardP, ...away]) p.use().set('uSunAt', frame.sky.sunDir).set('uViewProj', frame.viewProj).set('uCamPos', cam).set('uFlat', NOWHERE).set('uGrain', grain).set('uPicC', 13).set('uPicS', 14).set('uOuter', 1 - (frame.woodish || 0));
+         cardP.use(); if (!off.card) { pictures(cardP, 0, PICS); pictures(cardP, 1, PICS + 1); }
+-        distantP.use(); if (!off.distant) { pictures(distantP, 0, PICS + 2); pictures(distantP, 1, PICS + 3); } if (!off.beyond) beyondMap(distantP, cam);
+-        clean(); gl.bindVertexArray(null); mark('tree light'); yield 6; engine.again(true); lightP.use(); engine.bindFrame(lightP); lightP.set('uBack', M.invert(back_, frame.viewProj) || back_); engine.light(lightP, 11, off.light); clean(); gl.bindVertexArray(null);
++        for (let i = 0; i < away.length; i++) { const p = away[i].use(); half(i, away.length); if (!off.distant) { pictures(p, 0, PICS + 2); pictures(p, 1, PICS + 3); } if (!off.beyond) beyondMap(p, cam); } whole();
++        clean(); gl.bindVertexArray(null); if (!frame.oneSheet) { mark('tree light'); yield 6; engine.again(true); this.light(frame); } else mark('models');
+         engine.stats.drawCalls += drawn; engine.stats.triangles += tally - told;
+       },
++      /* The crowns' own light. Where every point of the screen is lit, it waits until houses, grass and ground stand in the same plates (08): a crown behind a wall is then never lit at all */
++      light(frame) { lightP.use(); engine.bindFrame(lightP); lightP.set('uBack', M.invert(back_, frame.viewProj) || back_); engine.light(lightP, 11, !!(SK.OFF && SK.OFF.light)); clean(); gl.bindVertexArray(null); },
+       /* Round the walker real leaves, then boughs, and where a leaf is finer than the map, pictures taken
+          from the sun. Which of them, goes by how wide the map is */
+       drawShadow(frame, vp, index, slice, of) {
+diff --git a/src/scene/27-plants.js b/src/scene/27-plants.js
+index d2d9680..1eb04a3 100644
+--- a/src/scene/27-plants.js
++++ b/src/scene/27-plants.js
+@@ -772,8 +772,10 @@ uniform vec3 uCamPos;
+ uniform float uTime;
+ uniform vec3 uWind;
+ uniform float uReach, uSway, uLod, uLevel, uTall, uLie;      /* uTall: how deep the shade among its own stems goes; uLie 1: it spreads over the ground and follows it */      /* where the fine shape hands over to the light one, and which of them this is (2: the sun's) */
++uniform vec4 uSix[6]; uniform float uBall;      /* the sides of the view, and how far a plant of size one reaches from where it stands (0: ask nothing of them) */
+ ${SK.GLSL_MOVED_VS}
+ ${G.GLSL}
++bool aside(vec3 at, float r){ for (int i = 0; i < 6; i++) if (dot(uSix[i].xyz, at) + uSix[i].w < -r) return true; return false; }
+ out vec3 vPos; out vec3 vNormal; out vec2 vUv; out vec3 vColor; out float vAo; flat out int vKind; flat out float vLayer; flat out vec2 vTurn; flat out vec2 vShare;
+ void main(){
+   vLayer = floor(aParams.z * 255.0 + 0.5); vTurn = vec2(cos(aI0.w), sin(aI0.w));
+@@ -782,7 +784,8 @@ void main(){
+   float end = uReach * (0.66 + 0.34 * aI1.y);
+   float here = 1.0 - smoothstep(end * 0.9, end, d), fine = uLod * (0.9 + 0.35 * fract(aI1.y * 7.13)), far_ = smoothstep(fine * 0.94, fine * 1.06, d);
+   vShare = uLevel > 1.5 ? vec2(0.0, 2.0) : uLevel < 0.5 ? vec2(far_ <= 0.001 ? 0.0 : far_, 2.0) : vec2(0.0, min(far_, here) >= 0.999 ? 2.0 : min(far_, here));
+-  if (here <= 0.0 || vShare.x >= 0.999 || vShare.y <= 0.001) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); vPos = vec3(0.0); vNormal = vec3(0.0, 1.0, 0.0); vUv = vec2(0.0); vColor = vec3(0.0); vAo = 0.0; vKind = 0; return; }
++  /* The lists are made with room for a step and a turn of the head (gather), so a good part of the plants in them stand just beside the picture: those are let go before any of the work below */
++  if (here <= 0.0 || vShare.x >= 0.999 || vShare.y <= 0.001 || uBall > 0.0 && aside(aI0.xyz, uBall * aI1.x + 0.6)) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); vPos = vec3(0.0); vNormal = vec3(0.0, 1.0, 0.0); vUv = vec2(0.0); vColor = vec3(0.0); vAo = 0.0; vKind = 0; return; }
+   float cs = cos(aI0.w), sn = sin(aI0.w);
+   mat3 turn = mat3(cs, 0.0, -sn, 0.0, 1.0, 0.0, sn, 0.0, cs);
+   vec3 p = turn * aPos * aI1.x;
+@@ -1330,6 +1333,7 @@ void main(){
+         for (let v = 0; v < k.variants; v++) {
+           const levels = [false, true].map((lite) => {
+             let geo; if (k.grown) geo = grownOf(name, v, lite ? 1 : 0); else { const b = SK.mesh(), r = SK.rng(1000 + NAMES.indexOf(name) * 31 + v * 7); LITE = lite; SPECIES[name](b, r, lite); LITE = true; geo = b.build(); }
++            const P_ = new Float32Array(geo.vertices.slice().buffer); let ball = 0; for (let q = 0; q < P_.length; q += 8) ball = Math.max(ball, P_[q] ** 2 + P_[q + 1] ** 2 + P_[q + 2] ** 2); ball = Math.sqrt(ball) * (k.lie ? 1.5 : 1.05);
+             const vbo = gl.createBuffer(), ibo = gl.createBuffer(), inst = gl.createBuffer(), vao = gl.createVertexArray();
+             gl.bindVertexArray(vao);
+             gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, geo.vertices, gl.STATIC_DRAW);
+@@ -1339,7 +1343,7 @@ void main(){
+             for (let c = 0; c < 2; c++) { gl.enableVertexAttribArray(5 + c); gl.vertexAttribPointer(5 + c, 4, gl.FLOAT, false, STRIDE * 4, c * 16); gl.vertexAttribDivisor(5 + c, 1); }
+             gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geo.indices, gl.STATIC_DRAW);
+             gl.bindVertexArray(null);
+-            return { vao, inst, vbo, ibo, count: geo.count, data: new Float32Array(STRIDE * 64), n: 0 };
++            return { vao, inst, vbo, ibo, ball, count: geo.count, data: new Float32Array(STRIDE * 64), n: 0 };
+           });
+           const batch = { name, kind: k, levels };
+           /* the shadow of a near plant is thrown by its pictures: eight triangles for five thousand */
+@@ -1364,7 +1368,7 @@ void main(){
+       };
+       if (SK.PROFILE.far < 1) for (const n of NAMES) { KINDS[n].reach *= SK.PROFILE.far; KINDS[n].lod *= SK.PROFILE.far; }
+       const FAR = Math.max(...NAMES.map((n) => KINDS[n].reach)), CASTS = Math.max(...NAMES.map((n) => KINDS[n].lod)) * 0.72 * 1.25 * 1.06 + 0.9 + 0.1;      /* CASTS: the farthest a plant can stand and still be in its near shape (gather, sunGather) */
+-      const last = { pos: [1e9, 0, 0], dir: [0, 0, 0] };
++      const last = { pos: [1e9, 0, 0], dir: [0, 0, 0] }, six = new Float32Array(24), sides = SK.m4.sixPlanes();
+       const tally = (SK.FLORA = { tally: { draws: 0, tris: 0, instances: 0 }, built: () => cells.size,
+         /* where a kind stands round a spot, nearest first (for looking at it) */
+         find: (kind, x, z, R) => { const out = []; for (let j = Math.floor((z - R) / CELL); j <= (z + R) / CELL; j++) for (let i = Math.floor((x - R) / CELL); i <= (x + R) / CELL; i++) for (const l of cellAt(i, j).lists) if (l.kind === kind) for (let k = 0; k < l.data.length; k += STRIDE) out.push([l.data[k], l.data[k + 1], l.data[k + 2]]); return out.sort((a, b) => Math.hypot(a[0] - x, a[2] - z) - Math.hypot(b[0] - x, b[2] - z)); } }).tally;
+@@ -1470,7 +1474,7 @@ void main(){
+             last.pos = cam.slice(); last.dir = dir;
+           }
+           beforehand(cam, SK.PROFILE.phone ? 0.6 : 1.5);
+-          program.use(); engine.bindFrame(program);
++          program.use(); engine.bindFrame(program); SK.m4.planes(vp, sides).forEach((p, i) => six.set(p, i * 4)); program.set('uSix', six);
+           G.bind(gl, program, true);
+           unit(14, floraN); unit(15, floraC); program.set('uFloraN', 14).set('uFloraC', 15).set('uLeafLayers', lib.layers.length);
+           gl.disable(gl.CULL_FACE);
+@@ -1480,7 +1484,7 @@ void main(){
+               const l = b.levels[li];
+               if (!l.n) continue;
+               if (SK.CHECK === 5) program.set('uWho', SK.who(b.name || 'plants'));
+-              program.set('uTall', b.kind.tall || 0.34).set('uLie', b.kind.lie ? 1 : 0).set('uReach', b.kind.reach).set('uSway', b.kind.sway).set('uLod', b.kind.lod * 0.72).set('uLevel', li).set('uTaps', li === 0 ? 4 : 2).set('uAlbedo', 8);
++              program.set('uTall', b.kind.tall || 0.34).set('uLie', b.kind.lie ? 1 : 0).set('uReach', b.kind.reach).set('uSway', b.kind.sway).set('uLod', b.kind.lod * 0.72).set('uLevel', li).set('uTaps', li === 0 ? 4 : 2).set('uAlbedo', 8).set('uBall', SK.WAS && SK.WAS.plants ? 0 : l.ball);
+               gl.bindVertexArray(l.vao);
+               gl.drawElementsInstanced(gl.TRIANGLES, l.count, gl.UNSIGNED_INT, 0, l.n);
+               engine.stats.drawCalls++; engine.stats.triangles += (l.count / 3) * l.n;

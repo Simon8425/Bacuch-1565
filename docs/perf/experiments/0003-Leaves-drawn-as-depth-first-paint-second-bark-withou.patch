@@ -1,0 +1,62 @@
+From ec72b6d71a3f5e04f152b153248495a4f3bcfd8e Mon Sep 17 00:00:00 2001
+From: Simon8425 <Simon8425@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 21:05:25 +0100
+Subject: [PATCH 3/3] Leaves drawn as depth first, paint second; bark without
+ discard (?perf=treeHalves, off by default)
+
+A shader with discard keeps the card from removing hidden points before it
+paints them. Walking, load 31 to 51, old run first: at moj bark 17.9 to 9.7 ms
+and leaves 34.5 to 26.0 ms; in the village bark 3.3 to 3.0 and leaves 7.2 to
+8.7 ms, so there it does not help. One run in a fixed order, picture not
+compared yet, so it stays behind a key.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/scene/25b-trees.js | 16 ++++++++++++----
+ 1 file changed, 12 insertions(+), 4 deletions(-)
+
+diff --git a/src/scene/25b-trees.js b/src/scene/25b-trees.js
+index a909bc3..e587868 100644
+--- a/src/scene/25b-trees.js
++++ b/src/scene/25b-trees.js
+@@ -192,6 +192,9 @@ void main(){
+   gl_Position = uViewProj * vec4(world, 1.0);
+ }`;
+   const VS = vsOf(false);
++  /* A shader that may throw a point away (discard) keeps the card from finding out what hides what before it paints, so leaves behind others are painted in full and painted over. Taken in two halves
++     the same text costs each point of the screen one painting. only_: the question whether anything is there at all, for the depth alone. sure_: the whole text without the throwing away, for where that is settled already */
++  const only_ = (fs) => fs.slice(0, fs.lastIndexOf('discard;') + 8).replace(/layout\(location = \d\) out vec4 g\d;/g, '') + '\n}', sure_ = (fs) => fs.replace(/\bdiscard\b/g, '{}');
+   /* the pixels a tree shares with its next level while one gives way to the other */
+   const FADE = `
+ flat in vec2 vFade;
+@@ -661,6 +664,8 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
+     if (V > MAX) throw new Error('more kinds of tree than the shader has room for');
+     const P = (vs, fs, name) => new SK.Program(gl, vs, fs, name), plain = 'layout(location = 0) in vec2 aQuad; void main(){ gl_Position = vec4(aQuad, 0.0, 1.0); }';
+     const leafP = P(VS, FS_LEAF, 'trees-leaves'), VSW = vsOf(true), barkP = P(VSW, FS_BARK.replace('/*SCANS*/', SK.GLSL_SCANS), 'trees-bark'), peltP = P(vsOf(true, true), FS_PELT, 'trees-moss'), sunBarkP = P(VSW, FS_SUN, 'trees-sun-bark'), sunP = P(VS, FS_SUN, 'trees-sun'), lightP = P(SK.GLSL_FULLSCREEN_VS, FS_LIGHT, 'trees-light');
++    /* made only when asked for (?perf=treeHalves) */
++    let halves_ = null; const halves = () => halves_ || (halves_ = { leaves: [P(VS, only_(FS_LEAF), 'trees-leaves-depth'), P(VS, sure_(FS_LEAF), 'trees-leaves-sure')], bark: P(VSW, sure_(FS_BARK.replace('/*SCANS*/', SK.GLSL_SCANS)), 'trees-bark-sure') });
+     const cardP = P(VS_CARD, FS_CARD(false), 'trees-far'), distantP = P(VS_CARD, FS_CARD(true), 'trees-distant'), cardSunP = P(VS_CARD, FS_CARD_SUN, 'trees-far-sun');
+     const unit = (n, target, tex) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(target, tex); };
+     const array = (key, srgb, size) => {
+@@ -862,11 +867,14 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
+         const still = frame.aa !== 'temporal', step = still || frame.cut ? 0 : frame.dt || 0, grain = still ? 0 : (frame.tick % 32) * 5.588238;      /* the dice of every leaf's edge fall anew each picture: thrown once for good they stood on the screen as a raster of dots no smoothing could take away */
+         gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LESS); clean(); engine.plates(); frame.oneSheet = !!(SK.PERF && SK.PERF.oneSheet) && !off.light && engine.loom()[0] === 1;
+         TOWARD[0] = cam[0]; TOWARD[1] = cam[1]; TOWARD[2] = cam[2]; TOWARD[3] = 1;
+-        for (const p of [barkP, leafP, peltP]) p.use().set('uSunAt', frame.sky.sunDir).set('uViewProj', frame.viewProj).set('uCamPos', cam).set('uTime', frame.time).set('uWind', frame.wind).set('uStep', step).set('uGrain', grain).set('uScreen', engine.size).set('uStill', 0).set('uFace', SK.treeFace).set('uToward', TOWARD);
+-        for (const p of [barkP, leafP]) { p.use(); engine.lighting.rooms(p, frame); }
++        const two = SK.PERF && SK.PERF.treeHalves ? halves() : null, woods = two ? [barkP, two.bark] : [barkP], leaves = two ? two.leaves : [leafP]; for (const p of [...woods, ...leaves, peltP]) p.use().set('uSunAt', frame.sky.sunDir).set('uViewProj', frame.viewProj).set('uCamPos', cam).set('uTime', frame.time).set('uWind', frame.wind).set('uStep', step).set('uGrain', grain).set('uScreen', engine.size).set('uStill', 0).set('uFace', SK.treeFace).set('uToward', TOWARD);
++        let indoors = 0; for (const p of [...woods, ...leaves]) { p.use(); indoors = engine.lighting.rooms(p, frame); }
++        const wood = indoors || !two ? barkP : two.bark;      /* only by a house can a bough reach into a room and be cut there */
++        /* the depth first and nothing else, then the paint where the depth is the very same */
++        const half = (i, of) => { if (of < 2) return; gl.colorMask(!!i, !!i, !!i, !!i); gl.depthMask(!i); gl.depthFunc(i ? gl.EQUAL : gl.LESS); }, whole = () => { gl.colorMask(true, true, true, true); gl.depthMask(true); gl.depthFunc(gl.LESS); };
+         let told = 0; const mark = (n) => { engine.stats.triangles += tally - told; told = tally; engine.prof.mark(n); }; mark('tree bark'); if (!off.mesh) {
+-          barkP.use().set('uAlbedo', 8).set('uSurface', 9); SK.scans.bind(8, 9); SK.GROUND.bind(gl, barkP); meshes(barkP, 'bark'); clean(); mark('tree leaves'); yield 10; engine.again(true); let nth = 0; unit(8, gl.TEXTURE_2D_ARRAY, engine.textures.albedo); unit(9, gl.TEXTURE_2D_ARRAY, engine.textures.surface);
+-          leafP.use().set('uTreeC', 13).set('uTreeS', 14); unit(13, gl.TEXTURE_2D_ARRAY, texC); unit(14, gl.TEXTURE_2D_ARRAY, texS); for (const w of meshParts(leafP, 'leaves')) { yield w * Math.max(2.5, 9 / ++nth); engine.again(true); leafP.use(); }
++          wood.use().set('uAlbedo', 8).set('uSurface', 9); SK.scans.bind(8, 9); SK.GROUND.bind(gl, wood); meshes(wood, 'bark'); clean(); mark('tree leaves'); yield 10; engine.again(true); let nth = 0; unit(8, gl.TEXTURE_2D_ARRAY, engine.textures.albedo); unit(9, gl.TEXTURE_2D_ARRAY, engine.textures.surface);
++          unit(13, gl.TEXTURE_2D_ARRAY, texC); unit(14, gl.TEXTURE_2D_ARRAY, texS); for (let i = 0; i < leaves.length; i++) { const p = leaves[i].use().set('uTreeC', 13).set('uTreeS', 14); half(i, leaves.length); for (const w of meshParts(p, 'leaves')) { whole(); yield w * Math.max(2.5, 9 / ++nth) / leaves.length; engine.again(true); half(i, leaves.length); p.use(); } } whole();
+         }
+         mark('tree pictures'); for (const p of [cardP, distantP]) p.use().set('uSunAt', frame.sky.sunDir).set('uViewProj', frame.viewProj).set('uCamPos', cam).set('uFlat', NOWHERE).set('uGrain', grain).set('uPicC', 13).set('uPicS', 14).set('uOuter', 1 - (frame.woodish || 0));
+         cardP.use(); if (!off.card) { pictures(cardP, 0, PICS); pictures(cardP, 1, PICS + 1); }
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,87 @@
+From 08a36928a656dd7ecd52c282ebce4073ce798ba1 Mon Sep 17 00:00:00 2001
+From: Simon8425 <Simon8425@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 21:05:23 +0100
+Subject: [PATCH 2/3] Plants beside the view let go early in the vertex shader
+ (?perf=plantsAside, off by default)
+
+The lists carry a margin for a step and a turn, and most of the cost of plants
+is vertex work (4.3 of 8 ms at moj, 6.8 of 8.8 ms in the village). The gain is
+not measured and the picture not compared yet, so it stays behind a key.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/scene/27-plants.js | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/src/scene/27-plants.js b/src/scene/27-plants.js
+index d2d9680..ad96eae 100644
+--- a/src/scene/27-plants.js
++++ b/src/scene/27-plants.js
+@@ -772,8 +772,10 @@ uniform vec3 uCamPos;
+ uniform float uTime;
+ uniform vec3 uWind;
+ uniform float uReach, uSway, uLod, uLevel, uTall, uLie;      /* uTall: how deep the shade among its own stems goes; uLie 1: it spreads over the ground and follows it */      /* where the fine shape hands over to the light one, and which of them this is (2: the sun's) */
++uniform vec4 uSix[6]; uniform float uBall;      /* the sides of the view, and how far a plant of size one reaches from where it stands (0: ask nothing of them) */
+ ${SK.GLSL_MOVED_VS}
+ ${G.GLSL}
++bool aside(vec3 at, float r){ for (int i = 0; i < 6; i++) if (dot(uSix[i].xyz, at) + uSix[i].w < -r) return true; return false; }
+ out vec3 vPos; out vec3 vNormal; out vec2 vUv; out vec3 vColor; out float vAo; flat out int vKind; flat out float vLayer; flat out vec2 vTurn; flat out vec2 vShare;
+ void main(){
+   vLayer = floor(aParams.z * 255.0 + 0.5); vTurn = vec2(cos(aI0.w), sin(aI0.w));
+@@ -782,7 +784,8 @@ void main(){
+   float end = uReach * (0.66 + 0.34 * aI1.y);
+   float here = 1.0 - smoothstep(end * 0.9, end, d), fine = uLod * (0.9 + 0.35 * fract(aI1.y * 7.13)), far_ = smoothstep(fine * 0.94, fine * 1.06, d);
+   vShare = uLevel > 1.5 ? vec2(0.0, 2.0) : uLevel < 0.5 ? vec2(far_ <= 0.001 ? 0.0 : far_, 2.0) : vec2(0.0, min(far_, here) >= 0.999 ? 2.0 : min(far_, here));
+-  if (here <= 0.0 || vShare.x >= 0.999 || vShare.y <= 0.001) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); vPos = vec3(0.0); vNormal = vec3(0.0, 1.0, 0.0); vUv = vec2(0.0); vColor = vec3(0.0); vAo = 0.0; vKind = 0; return; }
++  /* The lists are made with room for a step and a turn of the head (gather), so a good part of the plants in them stand just beside the picture: those are let go before any of the work below */
++  if (here <= 0.0 || vShare.x >= 0.999 || vShare.y <= 0.001 || uBall > 0.0 && aside(aI0.xyz, uBall * aI1.x + 0.6)) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); vPos = vec3(0.0); vNormal = vec3(0.0, 1.0, 0.0); vUv = vec2(0.0); vColor = vec3(0.0); vAo = 0.0; vKind = 0; return; }
+   float cs = cos(aI0.w), sn = sin(aI0.w);
+   mat3 turn = mat3(cs, 0.0, -sn, 0.0, 1.0, 0.0, sn, 0.0, cs);
+   vec3 p = turn * aPos * aI1.x;
+@@ -1330,6 +1333,7 @@ void main(){
+         for (let v = 0; v < k.variants; v++) {
+           const levels = [false, true].map((lite) => {
+             let geo; if (k.grown) geo = grownOf(name, v, lite ? 1 : 0); else { const b = SK.mesh(), r = SK.rng(1000 + NAMES.indexOf(name) * 31 + v * 7); LITE = lite; SPECIES[name](b, r, lite); LITE = true; geo = b.build(); }
++            const P_ = new Float32Array(geo.vertices.slice().buffer); let ball = 0; for (let q = 0; q < P_.length; q += 8) ball = Math.max(ball, P_[q] ** 2 + P_[q + 1] ** 2 + P_[q + 2] ** 2); ball = Math.sqrt(ball) * (k.lie ? 1.5 : 1.05);
+             const vbo = gl.createBuffer(), ibo = gl.createBuffer(), inst = gl.createBuffer(), vao = gl.createVertexArray();
+             gl.bindVertexArray(vao);
+             gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, geo.vertices, gl.STATIC_DRAW);
+@@ -1339,7 +1343,7 @@ void main(){
+             for (let c = 0; c < 2; c++) { gl.enableVertexAttribArray(5 + c); gl.vertexAttribPointer(5 + c, 4, gl.FLOAT, false, STRIDE * 4, c * 16); gl.vertexAttribDivisor(5 + c, 1); }
+             gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geo.indices, gl.STATIC_DRAW);
+             gl.bindVertexArray(null);
+-            return { vao, inst, vbo, ibo, count: geo.count, data: new Float32Array(STRIDE * 64), n: 0 };
++            return { vao, inst, vbo, ibo, ball, count: geo.count, data: new Float32Array(STRIDE * 64), n: 0 };
+           });
+           const batch = { name, kind: k, levels };
+           /* the shadow of a near plant is thrown by its pictures: eight triangles for five thousand */
+@@ -1364,7 +1368,7 @@ void main(){
+       };
+       if (SK.PROFILE.far < 1) for (const n of NAMES) { KINDS[n].reach *= SK.PROFILE.far; KINDS[n].lod *= SK.PROFILE.far; }
+       const FAR = Math.max(...NAMES.map((n) => KINDS[n].reach)), CASTS = Math.max(...NAMES.map((n) => KINDS[n].lod)) * 0.72 * 1.25 * 1.06 + 0.9 + 0.1;      /* CASTS: the farthest a plant can stand and still be in its near shape (gather, sunGather) */
+-      const last = { pos: [1e9, 0, 0], dir: [0, 0, 0] };
++      const last = { pos: [1e9, 0, 0], dir: [0, 0, 0] }, six = new Float32Array(24), sides = SK.m4.sixPlanes();
+       const tally = (SK.FLORA = { tally: { draws: 0, tris: 0, instances: 0 }, built: () => cells.size,
+         /* where a kind stands round a spot, nearest first (for looking at it) */
+         find: (kind, x, z, R) => { const out = []; for (let j = Math.floor((z - R) / CELL); j <= (z + R) / CELL; j++) for (let i = Math.floor((x - R) / CELL); i <= (x + R) / CELL; i++) for (const l of cellAt(i, j).lists) if (l.kind === kind) for (let k = 0; k < l.data.length; k += STRIDE) out.push([l.data[k], l.data[k + 1], l.data[k + 2]]); return out.sort((a, b) => Math.hypot(a[0] - x, a[2] - z) - Math.hypot(b[0] - x, b[2] - z)); } }).tally;
+@@ -1470,7 +1474,7 @@ void main(){
+             last.pos = cam.slice(); last.dir = dir;
+           }
+           beforehand(cam, SK.PROFILE.phone ? 0.6 : 1.5);
+-          program.use(); engine.bindFrame(program);
++          program.use(); engine.bindFrame(program); SK.m4.planes(vp, sides).forEach((p, i) => six.set(p, i * 4)); program.set('uSix', six);
+           G.bind(gl, program, true);
+           unit(14, floraN); unit(15, floraC); program.set('uFloraN', 14).set('uFloraC', 15).set('uLeafLayers', lib.layers.length);
+           gl.disable(gl.CULL_FACE);
+@@ -1480,7 +1484,7 @@ void main(){
+               const l = b.levels[li];
+               if (!l.n) continue;
+               if (SK.CHECK === 5) program.set('uWho', SK.who(b.name || 'plants'));
+-              program.set('uTall', b.kind.tall || 0.34).set('uLie', b.kind.lie ? 1 : 0).set('uReach', b.kind.reach).set('uSway', b.kind.sway).set('uLod', b.kind.lod * 0.72).set('uLevel', li).set('uTaps', li === 0 ? 4 : 2).set('uAlbedo', 8);
++              program.set('uTall', b.kind.tall || 0.34).set('uLie', b.kind.lie ? 1 : 0).set('uReach', b.kind.reach).set('uSway', b.kind.sway).set('uLod', b.kind.lod * 0.72).set('uLevel', li).set('uTaps', li === 0 ? 4 : 2).set('uAlbedo', 8).set('uBall', SK.PERF && SK.PERF.plantsAside ? l.ball : 0);
+               gl.bindVertexArray(l.vao);
+               gl.drawElementsInstanced(gl.TRIANGLES, l.count, gl.UNSIGNED_INT, 0, l.n);
+               engine.stats.drawCalls++; engine.stats.triangles += (l.count / 3) * l.n;
+-- 
+2.54.0 (Apple Git-157)
+
