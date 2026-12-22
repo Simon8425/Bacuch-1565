@@ -127,15 +127,16 @@ void main(){
     const footVao = gl.createVertexArray(), footBuffer = gl.createBuffer(); gl.bindVertexArray(footVao); gl.bindBuffer(gl.ARRAY_BUFFER, footBuffer); for (let a = 0; a < 2; a++) { gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 4, gl.FLOAT, false, 32, a * 16); gl.vertexAttribDivisor(a, 1); } gl.bindVertexArray(null);
     let footed = null;
     /* all of them once, in squares of sixteen metres */
-    const gather = () => {
-      if (!SK.trees || !SK.DEADWOOD || !SK.ROCKS || !SK.ROCKS.feet || !SK.models.list.length || !SK.models.list[0].c) return null; const all = new Map(), H = SK.land.height, T = SK.trees.lib.trees;
+    /* and what earth heaps against: every stone and log that lies on the ground by itself, in the same squares */
+    let heaps = null; const gather = () => {
+      if (!SK.trees || !SK.DEADWOOD || !SK.ROCKS || !SK.ROCKS.feet || !SK.models.list.length || !SK.models.list[0].c) return null; heaps = new Map(); const heap = (x0, z0, x1, z1, R, a, b) => { const k = Math.floor((x0 + x1) / 32) * 4096 + Math.floor((z0 + z1) / 32); let v = heaps.get(k); if (!v) heaps.set(k, (v = [])); v.push(x0, z0, x1, z1, R, R, a, b); }; const all = new Map(), H = SK.land.height, T = SK.trees.lib.trees;
       const put = (x0, z0, x1, z1, R, a, b) => { const k = Math.floor((x0 + x1) / 32) * 4096 + Math.floor((z0 + z1) / 32); let v = all.get(k); if (!v) all.set(k, (v = [])); v.push(x0, z0, x1, z1, R, a, b, 0); };
       const stand = (x, z, R, h) => put(x, z, x, z, R, h, -1);
       for (const t of SK.trees.list) { const K = T[t.v], R = K.trunk * t.s * (t.g || 1); if (R > 0.035 && !/^(windfall|leaner)/.test(K.name)) stand(t.x, t.z, R * 1.15, K.height * t.s); if (/^(hazel|thorn|windfall|spruce_c|rowan|apple)/.test(K.name)) put(t.x, t.z, t.x, t.z, K.radius * t.s * 0.95, /^(rowan|apple|spruce)/.test(K.name) ? 0.24 : 0.42, -2); }
-      for (const t of SK.DEADWOOD.list) { if (!t.L) { stand(t.x, t.z, t.R * 1.35, (t.mid[1] - t.y) * 2); continue; }
+      for (const t of SK.DEADWOOD.list) { if (!t.L) { stand(t.x, t.z, t.R * 1.35, (t.mid[1] - t.y) * 2); heap(t.x, t.z, t.x, t.z, t.R * 1.15, 0.8, 0.8); continue; }
         const n = Math.max(1, Math.round(t.L / 1.6)), at = (i) => { const s = t.L * i / n, x = t.x + t.way[0] * s, z = t.z + t.way[2] * s; return [x, z, t.y + t.way[1] * s - H(x, z)]; };
-        for (let i = 0, a = at(0); i < n; i++) { const b = at(i + 1); if (a[2] < 2.5 || b[2] < 2.5) put(a[0], a[1], b[0], b[1], t.R * (1 - 0.3 * (i + 0.5) / n), a[2], b[2]); a = b; } }
-      for (const t of SK.ROCKS.feet()) if (t.R > 0.04 && t.R < 6) put(t.x0, t.z0, t.x1, t.z1, t.R, t.h, -1);
+        for (let i = 0, a = at(0); i < n; i++) { const b = at(i + 1); { const R = t.R * (1 - 0.3 * (i + 0.5) / n), on = (c) => SK.clamp(R / 0.16, 0.2, 0.9) * SK.clamp((R * 1.25 + 0.04 - c) / (R * 0.5 + 0.02), 0, 1), p = on(a[2]), q = on(b[2]); if (p + q > 0.05) heap(a[0], a[1], b[0], b[1], R * 0.75, p, q); } if (a[2] < 2.5 || b[2] < 2.5) put(a[0], a[1], b[0], b[1], t.R * (1 - 0.3 * (i + 0.5) / n), a[2], b[2]); a = b; } }
+      for (const t of SK.ROCKS.feet()) { if (t.R > 0.04 && t.R < 6) put(t.x0, t.z0, t.x1, t.z1, t.R, t.h, -1); if (t.R > 0.10 && t.R < 3) { const m = SK.clamp(t.R / 0.4, 0.25, 0.9) * SK.clamp(t.h / 0.12, 0.2, 1); heap(t.x0, t.z0, t.x1, t.z1, t.R * 0.9, m, m); } }
       /* things made by hand: wherever they come down to a hand over the ground, a small upright piece */
       for (const t of SK.models.list) { const F = t.k.foot; if (!F || t.r > 5.5) continue; for (const f of F) { const p = SK.m4.transformPoint(t.m, [f[0], f[1], f[2]]), up = p[1] - H(p[0], p[2]); if (up > 0.22 || up < -0.6) continue;
         /* Of a stone trodden into the way only its crown looks out, and the way itself (the relief above) has risen over many: what lies under the earth takes no light from it. Counted whole, a handful
@@ -169,6 +170,7 @@ void main(){
             /* where a root has gone under, nothing is heaped any more */
             for (const line of K.lines) for (let i = 0; i + 1 < line.length; i++) { const a = line[i], b = line[i + 1], on = (p) => much(p[3] * k) * SK.clamp((p[1] + p[3]) / (p[3] * 0.8 + 0.01), 0, 1); if (on(a) + on(b) > 0.05) q.push(X(a), Z(a), X(b), Z(b), a[3] * k, b[3] * k, on(a), on(b)); }
           }
+          if (heaps) for (let j = Math.floor((at[1] - 4) / 16); j <= (at[1] + SPAN + 4) / 16; j++) for (let i = Math.floor((at[0] - 4) / 16); i <= (at[0] + SPAN + 4) / 16; i++) { const v = heaps.get(i * 4096 + j); if (v) for (let k = 0; k < v.length; k++) q.push(v[k]); }
           /* where two of them meet the higher heap holds, in both numbers: one is greater there, the other less */
           gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.bindVertexArray(trees); gl.bindBuffer(gl.ARRAY_BUFFER, treeBuffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(q), gl.DYNAMIC_DRAW); banks.use(); G.bind(gl, banks, true); banks.set('uCorner', [at[0], at[1]]);
           if (q.length) for (const [eq, r, b] of [[gl.MAX, true, false], [gl.MIN, false, true]]) { gl.blendEquation(eq); gl.colorMask(r, false, b, false); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, q.length / 8); }

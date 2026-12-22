@@ -21,13 +21,14 @@ layout(location = 5) in vec4 iA;      /* where, and how big */
 layout(location = 6) in vec4 iB;      /* turned (quaternion) */
 layout(location = 7) in vec4 iC;      /* its tone, and which dither share it keeps */
 uniform mat4 uViewProj; uniform vec3 uLo, uSpan;
-out vec2 vUv; out float vRim; out vec3 vPos; out vec3 vNormal; out vec2 vShade; flat out vec3 vTone; flat out vec2 vFade; out float vFoot; flat out float vLoose; flat out float vFiner; flat out float vBrook;
+out vec2 vUv; out float vRim; out vec3 vPos; out vec3 vNormal; out vec2 vShade; flat out vec3 vTone; flat out vec2 vFade; out float vFoot; out float vOver; flat out float vLoose; flat out float vFiner; flat out float vBrook;
 vec3 turn(vec3 v){ return v + 2.0 * cross(iB.xyz, cross(iB.xyz, v) + iB.w * v); }
 void main(){
   vUv = aUv; vRim = aNormal.w; vPos = turn((uLo + aPos * uSpan) * iA.w) + iA.xyz; vNormal = turn(aNormal.xyz); vShade = aShade; ${BROOK} vFoot = -1e6; vLoose = fract(iA.x * 7.31 + iA.z * 3.17); vFiner = iC.r > 5.0 ? 3.4 : clamp(0.75 / iA.w, 1.0, 3.0);
   /* what lies loose on a way lies on its real shape: in the rut, on the crust */
-  if (iC.r <= 5.0 && iA.w < 0.9) vPos.y += g_fine(iA.xz).r - 0.03;
-  if (iC.r > 5.0) { vPos.y += g_fine(vec2(iA.xz)).r; vec2 gs_; vFoot = g_height(vPos.xz, gs_); }
+  if (iC.r <= 5.0 && iA.w < 0.9) vPos.y += g_fine(iA.xz).r - g_bank(iA.xz) - 0.03;      /* the earth heaped against it (21a) covers its foot and does not lift it */
+  if (iC.r > 5.0) { vPos.y += g_fine(iA.xz).r - g_bank(iA.xz); vec2 gs_; vFoot = g_height(vPos.xz, gs_); }
+  { vec2 gt_; vOver = g_inMap(vPos.xz) > 0.5 ? vPos.y - g_height(vPos.xz, gt_) : 9.0; }      /* over the ground as it truly lies there, its humps and heaps and all */
   vFade = iC.w >= 0.0 ? vec2(0.0, iC.w) : vec2(1.0 + iC.w, 1.01);
   gl_Position = uViewProj * vec4(vPos, 1.0);
 }`;
@@ -41,13 +42,14 @@ layout(location = 5) in vec4 iA;      /* where, and how big */
 layout(location = 6) in vec4 iB;      /* turned (quaternion) */
 layout(location = 7) in vec4 iC;      /* its tone, and which dither share it keeps */
 uniform mat4 uViewProj; uniform float uShell; uniform vec3 uLo, uSpan;
-out vec3 vRoot; out vec3 vPos; out vec3 vNormal; out vec2 vShade; flat out vec3 vTone; flat out vec2 vFade; out float vFoot; flat out float vLoose; flat out float vFiner; flat out float vBrook;
+out vec3 vRoot; out vec3 vPos; out vec3 vNormal; out vec2 vShade; flat out vec3 vTone; flat out vec2 vFade; out float vFoot; out float vOver; flat out float vLoose; flat out float vFiner; flat out float vBrook;
 vec3 turn(vec3 v){ return v + 2.0 * cross(iB.xyz, cross(iB.xyz, v) + iB.w * v); }
 void main(){
   vPos = turn((uLo + aPos * uSpan) * iA.w) + iA.xyz; vNormal = turn(aNormal.xyz); vShade = aShade; ${BROOK} vFoot = -1e6; vLoose = fract(iA.x * 7.31 + iA.z * 3.17); vFiner = iC.r > 5.0 ? 3.4 : clamp(0.75 / iA.w, 1.0, 3.0);
   /* what lies loose on a way lies on its real shape: in the rut, on the crust */
-  if (iC.r <= 5.0 && iA.w < 0.9) vPos.y += g_fine(iA.xz).r - 0.03;
-  if (iC.r > 5.0) { vPos.y += g_fine(vec2(iA.xz)).r; vec2 gs_; vFoot = g_height(vPos.xz, gs_); }
+  if (iC.r <= 5.0 && iA.w < 0.9) vPos.y += g_fine(iA.xz).r - g_bank(iA.xz) - 0.03;      /* the earth heaped against it (21a) covers its foot and does not lift it */
+  if (iC.r > 5.0) { vPos.y += g_fine(iA.xz).r - g_bank(iA.xz); vec2 gs_; vFoot = g_height(vPos.xz, gs_); }
+  { vec2 gt_; vOver = g_inMap(vPos.xz) > 0.5 ? vPos.y - g_height(vPos.xz, gt_) : 9.0; }      /* over the ground as it truly lies there, its humps and heaps and all */
   vFade = iC.w >= 0.0 ? vec2(0.0, iC.w) : vec2(1.0 + iC.w, 1.01);
   /* the same stone once more, a little fatter: each shell shows only the moss stems that reach so high */
   vRoot = vPos; { vec3 n = normalize(vNormal); vPos += (n * uShell + vec3(0.0, -0.22, 0.0) * uShell * uShell) * 0.034 * min(1.0, iA.w * 1.6); }
@@ -70,7 +72,7 @@ ${SK.GLSL_LIGHTING}
 #define G_BASE
 ${G.GLSL}
 uniform float uBasalt, uShell;
-in vec3 vRoot; in vec3 vPos; in vec3 vNormal; in vec2 vShade; flat in vec3 vTone; flat in vec2 vFade; in float vFoot; flat in float vLoose; flat in float vFiner; flat in float vBrook;
+in vec3 vRoot; in vec3 vPos; in vec3 vNormal; in vec2 vShade; flat in vec3 vTone; flat in vec2 vFade; in float vFoot; in float vOver; flat in float vLoose; flat in float vFiner; flat in float vBrook;
 ${SK.GLSL_PLATES}
 float n3(vec3 p){ float z = p.y * 1.0, i = floor(z), f = z - i; f = f * f * (3.0 - 2.0 * f); return mix(g_noise(p.xz + i * vec2(37.0, 17.0)), g_noise(p.xz + (i + 1.0) * vec2(37.0, 17.0)), f); }
 ${SK.GLSL_PELT}
@@ -80,7 +82,7 @@ void main(){
   /* where no stem can reach this shell whatever the noise says (in a hollow, on an underside, too far off), nothing is asked */
   if (vShade.x <= 0.1 || Ng.y < -0.67 || 1.3 * far_ < uShell * 0.8) discard;
   float mid = n3(P * 0.55 + 11.0), small = n3(P * 2.6), wood = uOccOn > 0.5 ? sk_occ(vRoot.xz).r : 0.0, cush0 = n3(P * 6.5 + 2.0);
-  vec2 gs; float above = g_inMap(vRoot.xz) > 0.5 ? vRoot.y - g_height(vRoot.xz, gs) : 9.0, low = 1.0 - smoothstep(0.0, 0.9, above + (mid - 0.5) * 0.9);
+  float above = vOver, low = 1.0 - smoothstep(0.0, 0.9, above + (mid - 0.5) * 0.9);
   float moss = smoothstep(0.74, 0.86, mid * 0.55 + small * 0.35 + low * 0.35 + 0.18 * max(0.0, dot(Ng, normalize(vec3(0.25, 0.5, -0.8))))) * smoothstep(-0.25, 0.5, Ng.y);
   moss = max(moss, smoothstep(0.35, 0.75, wood) * smoothstep(0.50, 0.57, Ng.y * 0.60 + (mid - 0.5) * 1.0 + (small - 0.5) * 0.55 + (cush0 - 0.5) * 0.25)) * smoothstep(0.1, 0.4, vShade.x);
   if (vBrook > -1e5) moss *= brookMoss(vRoot.y - vBrook, P, small, cush0);
@@ -99,7 +101,7 @@ ${G.GLSL}
 uniform mediump sampler2DArray uAlbedo, uSurface, uStone, uStoneB; uniform float uBasalt, uLayer;
 in vec2 vUv; in float vRim;
 ${SK.GLSL_SCANS}
-in vec3 vPos; in vec3 vNormal; in vec2 vShade; flat in vec3 vTone; flat in vec2 vFade; in float vFoot; flat in float vLoose; flat in float vFiner; flat in float vBrook;
+in vec3 vPos; in vec3 vNormal; in vec2 vShade; flat in vec3 vTone; flat in vec2 vFade; in float vFoot; in float vOver; flat in float vLoose; flat in float vFiner; flat in float vBrook;
 ${SK.GLSL_PLATES}
 ${SK.GLSL_LICHEN}
 ${SK.GLSL_SHARE}
@@ -116,6 +118,8 @@ void face(float L, vec3 p, float size, out vec3 c, out vec3 n, out float h){
 }
 void main(){
   if (sk_notMine(vFade)) discard;
+  /* no stone ends in a line on the ground: crumbs, needles and leaves have crept a finger up it, here more, there less, and that edge is torn out of the stone, so the very ground shows (as at the feet of the trees, 25b) */
+  float px0_ = length(fwidth(vPos)), creep_ = 0.5; if (vOver < 0.22 && vBrook < -1e5) { creep_ = n3(vPos * vec3(7.5, 3.0, 7.5) + 5.0) * 0.45 + n3(vPos * 24.0 + 11.0) * 0.33 + mix(0.5, n3(vPos * 73.0 + 3.0), 1.0 - smoothstep(0.006, 0.016, px0_)) * 0.22; if (vOver < (vTone.r > 5.0 ? 0.010 : 0.045) * smoothstep(0.36, 0.72, creep_)) discard; }
   vec3 Ng = normalize(vNormal), P = vPos; float dist = distance(uCamPos, P); bool loose = vTone.r > 5.0;
   /* a fist of stone has finer veins than a cliff: its pictures are laid on smaller, and each from another spot */
   if (vFiner > 1.0) P = vPos * vFiner + vLoose * vec3(17.0, 5.0, 11.0);
@@ -153,8 +157,7 @@ void main(){
   if (uOccOn > 0.5) c *= mix(vec3(1.0), vec3(0.56, 0.55, 0.52), smoothstep(0.2, 0.6, sk_occ(vPos.xz).r));      /* stone that never dries is dark */
   if (uOccOn > 0.5 && K_greyGround > 0.0) { float w_ = smoothstep(0.10, 0.40, sk_occ(vPos.xz).r) * K_greyGround, l_ = dot(c, vec3(0.3, 0.6, 0.1)); c = mix(c, mix(c, l_ * vec3(1.14, 0.98, 0.68), 0.6) * mix(1.0, 0.66, smoothstep(0.05, 0.18, l_)), w_); }
   /* moss in the shade and low down; turf wherever earth could gather */
-  vec2 gs; float above = !loose && g_inMap(vPos.xz) > 0.5 ? vPos.y - g_height(vPos.xz, gs) : 9.0;
-  if (loose) above = 9.0;
+  float above = loose ? 9.0 : vOver;
   float low = 1.0 - smoothstep(0.0, 0.9, above + (mid - 0.5) * 0.9);
   float moss = 0.86 * smoothstep(0.73, 0.86, mid * 0.55 + small * 0.35 + (0.5 - h) * 0.4 + low * 0.35 + 0.18 * max(0.0, dot(Ng, normalize(vec3(0.25, 0.5, -0.8)))) - uBasalt * 0.04) * smoothstep(-0.25, 0.5, Ng.y) * (loose ? 0.0 : 1.0);
   /* in the woods it wears a pelt: olive gold on the back, thinning to bare stone down the sides */
@@ -173,6 +176,8 @@ void main(){
   if (turf > 0.01) { vec3 q = texture(uAlbedo, vec3(p.xz / Z_moss, S_moss)).rgb, d_ = texture(uAlbedo, vec3(p.zx / Z_turf, S_turf)).rgb; sod = mix(q, d_, smoothstep(0.4, 0.6, small)) * mix(vec3(0.9, 0.9, 0.8), vec3(1.15, 1.0, 0.86), big); }
   c = mix(c, sod, turf);
   c = mix(c, c * vec3(0.62, 0.55, 0.45), (1.0 - smoothstep(0.0, 0.16, above + (small - 0.5) * 0.14)) * 0.8);   /* earth clinging to its foot */
+  /* and lying on it in crumbs, thick at the very ground, thinning out upwards into single grains in the pits */
+  if (above < 0.20 && vBrook < -1e5) { float k_ = clamp((1.0 - max(above, 0.0) / (0.03 + 0.13 * smoothstep(0.25, 0.75, creep_))) * 1.7 - h * 0.6 + (creep_ - 0.5) * 0.9, 0.0, 1.0); vec3 e_ = texture(uAlbedo, vec3(vPos.xz / Z_humus + vPos.y * 0.6, S_humus)).rgb; c = mix(c, dot(e_, vec3(0.3, 0.6, 0.1)) * vec3(1.40, 0.95, 0.56) * 0.80, k_ * 0.85); moss *= 1.0 - 0.6 * k_; }
   if (loose) {
     /* the dust of the way lies on its back and the earth of the way holds its foot */
     vec3 dust_ = vec3(0.205, 0.163, 0.118) * (0.8 + 0.4 * small); c = mix(c, dust_, 0.3 * smoothstep(0.45, 0.95, Ng.y + (mid - 0.5) * 0.6));
