@@ -409,8 +409,11 @@ void main(){
       litInst: new SK.Program(gl, '#define INSTANCED\n' + VS, FS, 'standard-instanced'),
       /* the same without a single `discard`: the chip then settles what hides what before it works out any light,
          and a wall behind a wall costs nothing */
-      light: [0, 1].map((n) => new SK.Program(gl, SK.VS_FULL || `void main(){ vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); gl_Position = vec4(p, 0.0, 1.0); }`, (SK.PERF && SK.PERF.noCrownsMain ? '#define NO_CROWNS\n' : '') + (n ? '#define SK_TOUCH\n' : '#define NO_ROOMS\n#define NO_LAMPS\n') + (SK.NOSOFT ? '' : '#define SOFT_HERE\n') + SK.GLSL_PLATE_LIGHT(), 'plate-light')),
-      soft: new SK.Program(gl, `void main(){ vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); gl_Position = vec4(p, 0.0, 1.0); }`, '#define NO_ROOMS\n#define NO_LAMPS\n#define SOFT_ONLY\n' + SK.GLSL_PLATE_LIGHT(), 'soft-light'),
+      light: [0, 1].map((n) => new SK.Program(gl, SK.VS_FULL || `void main(){ vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); gl_Position = vec4(p, 0.0, 1.0); }`, (SK.PERF && SK.PERF.noCrownsMain ? '#define NO_CROWNS\n' : '') + (n ? '#define SK_TOUCH\n' : '#define NO_ROOMS\n#define NO_LAMPS\n') + (SK.PARTSOFT ? '#define SOFT_HERE\n' : '') + SK.GLSL_PLATE_LIGHT(), 'plate-light')),
+      /* the same by sorts (07, GLSL_PLATE_PART): [indoors or not][1 solid, 2 blades, 3 herbs, 4 the rest] */
+      sort: new SK.Program(gl, `void main(){ vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); gl_Position = vec4(p, 0.0, 1.0); }`, SK.GLSL_PLATE_SORT(), 'plate-sort'),
+      parts: [0, 1].map((n) => [0, 1, 2, 3, 4].map((k) => k && new SK.Program(gl, `void main(){ vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); gl_Position = vec4(p, 0.0, 1.0); }`, (n ? '#define SK_TOUCH\n' : '#define NO_ROOMS\n#define NO_LAMPS\n') + (SK.PARTSOFT && k === 1 ? '#define SOFT_HERE\n' : '') + SK.GLSL_PLATE_PART(k), 'plate-light-' + k))),
+      soft: SK.PARTSOFT && new SK.Program(gl, `void main(){ vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); gl_Position = vec4(p, 0.0, 1.0); }`, '#define NO_ROOMS\n#define NO_LAMPS\n#define SOFT_ONLY\n' + SK.GLSL_PLATE_LIGHT(), 'soft-light'),
       weave: new SK.Program(gl, SK.GLSL_FULLSCREEN_VS, FS_WEAVE(), 'weave'),
       litSolid: new SK.Program(gl, '#define INSTANCED\n' + VS, '#define SOLID\n' + FS, 'standard-solid'), depthSolid: new SK.Program(gl, '#define INSTANCED\n' + VS, 'void main(){}', 'depth-solid'),
       depth: new SK.Program(gl, VS, FS_DEPTH, 'depth'),
@@ -492,8 +495,9 @@ void main(){
       /* the sun by itself (07, GLSL_SUN_OWN): what was known of it, and what is being asked */
       const suns = [0, 1].map(() => { gl.activeTexture(gl.TEXTURE15); const tex = SK.glx.texture(gl, { internal: gl.RGBA16F, format: gl.RGBA, type: gl.HALF_FLOAT, width: tw, height: th, filter: gl.NEAREST }); gl.bindTexture(gl.TEXTURE_2D, null); return { tex, fbo: SK.glx.framebuffer(gl, () => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)) }; }); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       return {
+        kept_: [null, null], sorted(low) { const i = low ? 1 : 0; if (!this.kept_[i]) { const rb = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rb); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT32F, low ? tw : w, low ? th : h); gl.bindRenderbuffer(gl.RENDERBUFFER, null); this.kept_[i] = { rb, fbo: SK.glx.framebuffer(gl, () => { gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, low ? thread : resolve.color, 0); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb); }) }; } return this.kept_[i].fbo; },
         suns, sunReady: false, msaa: resolve.fbo, resolve, copy, plates, plateFbo, flatFbo, thread, threadFbo, tw, th, soft, softFbo,
-        drop() { gl.deleteTexture(soft); gl.deleteFramebuffer(softFbo); for (const q of suns) { gl.deleteTexture(q.tex); gl.deleteFramebuffer(q.fbo); } plates.forEach((t) => gl.deleteTexture(t)); gl.deleteTexture(thread); gl.deleteFramebuffer(threadFbo); gl.deleteFramebuffer(plateFbo); gl.deleteFramebuffer(flatFbo); for (const p of [resolve, copy]) { gl.deleteTexture(p.color); gl.deleteTexture(p.depth); gl.deleteFramebuffer(p.fbo); } },
+        drop() { gl.deleteTexture(soft); gl.deleteFramebuffer(softFbo); for (const q of this.kept_) if (q) { gl.deleteRenderbuffer(q.rb); gl.deleteFramebuffer(q.fbo); } for (const q of suns) { gl.deleteTexture(q.tex); gl.deleteFramebuffer(q.fbo); } plates.forEach((t) => gl.deleteTexture(t)); gl.deleteTexture(thread); gl.deleteFramebuffer(threadFbo); gl.deleteFramebuffer(plateFbo); gl.deleteFramebuffer(flatFbo); for (const p of [resolve, copy]) { gl.deleteTexture(p.color); gl.deleteTexture(p.depth); gl.deleteFramebuffer(p.fbo); } },
       };
     };
     const PARTS = { things: 1.3, crowns: 8, light: 8.5, sky: 5.7, terrain: 5.5, plants: 6.5, fern: 5, grass: 4.2, rocks: 2.6, deadwood: 3.2, models: 0.5 };
@@ -585,17 +589,21 @@ void main(){
       softly(unit, dress) {
         const p = programs.soft; p.use(); engine.bindFrame(p); dress(p); gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); if (!full) full = gl.createVertexArray(); gl.bindVertexArray(full);
         targets.plates.forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + unit + i); gl.bindTexture(gl.TEXTURE_2D, t); }); gl.activeTexture(gl.TEXTURE0 + unit + 3); gl.bindTexture(gl.TEXTURE_2D, targets.resolve.depth);
-        nooks.bind(p); p.set('uG0', unit).set('uG1', unit + 1).set('uG2', unit + 2).set('uGZ', unit + 3).set('uLoom', [2, 2, 0, 0]); gl.bindFramebuffer(gl.FRAMEBUFFER, targets.softFbo); gl.viewport(0, 0, targets.tw, targets.th); if (SK.SOFTTEST === 3) { gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, 1, 1); } gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.SCISSOR_TEST);
+        nooks.bind(p); p.set('uG0', unit).set('uG1', unit + 1).set('uG2', unit + 2).set('uGZ', unit + 3).set('uLoom', [2, 2, 0, 0]); gl.bindFramebuffer(gl.FRAMEBUFFER, targets.softFbo); gl.viewport(0, 0, targets.tw, targets.th); gl.drawArrays(gl.TRIANGLES, 0, 3);
         nooks.unbind(); for (let i = 0; i < 4; i++) { gl.activeTexture(gl.TEXTURE0 + unit + i); gl.bindTexture(gl.TEXTURE_2D, null); } gl.viewport(0, 0, size[0], size[1]); gl.bindVertexArray(null); gl.bindFramebuffer(gl.FRAMEBUFFER, targets.msaa); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
       },
-      light(program, unit, skip, boxes, more) {
+      /* part: light only some of the points. First a program that sorts them ({ sorts: true }) gives each a depth of its own making, on a sheet kept for that; then one program for each sort is drawn at its depth
+         ({ at }), and the card passes over every other point without running it. The scene's own depth is only read here, so it is never in the way */
+      light(program, unit, skip, boxes, more, part) {
         const loom = engine.loom(), low = loom[0] > 1; frameNow.loom = loom;
         const strokes = (k) => { if (!boxes) { gl.drawArrays(gl.TRIANGLES, 0, 3); return; } gl.enable(gl.SCISSOR_TEST); for (const q of boxes) { const x = Math.floor(q[0] / k), y = Math.floor(q[1] / k); gl.scissor(x, y, Math.ceil(q[2] / k) - x, Math.ceil(q[3] / k) - y); gl.drawArrays(gl.TRIANGLES, 0, 3); } gl.disable(gl.SCISSOR_TEST); };
         const plates_ = (p) => p.set('uG0', unit).set('uG1', unit + 1).set('uG2', unit + 2).set('uGZ', unit + 3);
         gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.CULL_FACE); if (!full) full = gl.createVertexArray(); gl.bindVertexArray(full);
         targets.plates.forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + unit + i); gl.bindTexture(gl.TEXTURE_2D, t); }); gl.activeTexture(gl.TEXTURE0 + unit + 3); gl.bindTexture(gl.TEXTURE_2D, targets.resolve.depth);
-        nooks.bind(program); plates_(program).set('uLoom', loom); gl.bindFramebuffer(gl.FRAMEBUFFER, low ? targets.threadFbo : targets.flatFbo); if (low) gl.viewport(0, 0, targets.tw, targets.th);
+        nooks.bind(program); plates_(program).set('uLoom', loom); gl.bindFramebuffer(gl.FRAMEBUFFER, part ? targets.sorted(low) : low ? targets.threadFbo : targets.flatFbo); if (low) gl.viewport(0, 0, targets.tw, targets.th);
+        if (part) { gl.enable(gl.DEPTH_TEST); gl.depthFunc(part.sorts ? gl.ALWAYS : gl.EQUAL); gl.depthMask(!!part.sorts); if (!part.sorts) gl.depthRange(part.at, part.at); }
         if (!skip) strokes(low ? 2 : 1);
+        if (part) { gl.depthRange(0, 1); gl.disable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(false); }
         if (low) {
           if (!more) {
             if (SK.PROFWEAVE) engine.prof.mark('weave'); nooks.unbind(); const p = programs.weave; gl.bindFramebuffer(gl.FRAMEBUFFER, targets.flatFbo); gl.viewport(0, 0, size[0], size[1]); p.use(); engine.bindFrame(p); gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, targets.thread);
@@ -735,8 +743,12 @@ void main(){
           const back = SK.m4.invert(backVP, frame.viewProj), [with_, plain] = lighting.about(frame.viewProj, size[0], size[1]);
           const own_ = engine.sunOwn(11); mark('light'); const L_ = own_ ? sunPrograms().light : programs.light;
           const feet_ = (p) => { const f = SK.GROUND && SK.GROUND.relief; gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, f ? f.tex : null); p.set('uFeet', 8).set('uFeetAt', f && !SK.NOFEET ? f.at : [1e9, 1e9, 1e9, 1e9]); };
-          const soft_ = !own_ && !SK.NOSOFT && engine.loom()[0] === 1 && !(SK.CHECK || SK.SHOW || SK.SWAP); if (soft_ && SK.SOFTTEST !== 2) engine.softly(11, (p) => { p.set('uBack', back); feet_(p); });
-          [[L_[1], with_, plain.length], [L_[0], plain, 0]].forEach(([p, boxes, more]) => { if (!boxes.length) return; p.use(); engine.bindFrame(p); p.set('uBack', back); if (own_) { gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, targets.suns[0].tex); p.set('uSunSeen', 9); } feet_(p); p.set('uSoft', 10).set('uSoftOn', soft_ && SK.SOFTTEST !== 1 ? 1 : 0).set('uDeep', [frame.proj[10], frame.proj[14]]); gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D_ARRAY, soft_ ? targets.soft : null); engine.light(p, 11, false, boxes, more); });
+          const soft_ = SK.PARTSOFT && !own_ && !SK.NOSOFT && engine.loom()[0] === 1 && !(SK.CHECK || SK.SHOW || SK.SWAP); if (soft_) engine.softly(11, (p) => { p.set('uBack', back); feet_(p); });
+          const lay_ = (p, boxes, more, part) => { if (!boxes.length) return; p.use(); engine.bindFrame(p); p.set('uBack', back); if (own_) { gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, targets.suns[0].tex); p.set('uSunSeen', 9); } feet_(p); if (soft_) { p.set('uSoft', 10).set('uSoftOn', 1).set('uDeep', [frame.proj[10], frame.proj[14]]); gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D_ARRAY, targets.soft); } engine.light(p, 11, false, boxes, more, part); };
+          if (!own_ && !SK.NOPARTS && engine.loom()[0] === 1 && !(SK.CHECK || SK.SHOW || SK.SWAP || SK.GREY)) {
+            programs.sort.use(); gl.colorMask(false, false, false, false); engine.light(programs.sort, 11, false, with_.concat(plain), 1, { sorts: true }); gl.colorMask(true, true, true, true);
+            for (let k = 1; k < 5; k++) [[1, with_], [0, plain]].forEach(([n, boxes]) => lay_(programs.parts[n][k], boxes, 1, { at: SK.PLATE_AT[k] }));
+          } else [[L_[1], with_, plain.length], [L_[0], plain, 0]].forEach(([p, boxes, more]) => lay_(p, boxes, more));
           gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D_ARRAY, textures.foliage);
         }
         yield PARTS.light; engine.again(false);

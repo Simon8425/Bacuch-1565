@@ -218,7 +218,7 @@ void main(){
      The numbers are the same to the last bit; the bits held fast in PLATE_PART (kind &= 3) let the compiler drop what cannot happen. Whoever looks at the light through SK.SHOW and its like gets the one program for all */
   SK.PLATE_AT = [0, 0.125, 0.25, 0.5, 0.75];
   SK.GLSL_PLATE_SORT = () => `
-uniform mediump sampler2D uG0, uG2; uniform vec4 uLoom; ${SK.GLSL_SPOT}
+uniform mediump sampler2D uG0, uG2; ${SK.GLSL_SPOT}
 out vec4 outColor;
 void main(){
   ivec2 p = sk_spot(); outColor = vec4(0.0); gl_FragDepth = 1.0; if (texelFetch(uG0, p, 0).a <= 0.0) return; vec4 c = texelFetch(uG2, p, 0); int kind = int(c.a * 255.0 + 0.5) & 15;
