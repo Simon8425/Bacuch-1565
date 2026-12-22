@@ -150,7 +150,9 @@ const report = (tag) => {
     if (n <= 2) console.log(`[${tag}]`, p);
   }
 };
+let shut = false;      /* a scene that did not open answers nothing: the rest of the plan is left */
 for (const step of plan.steps) {
+  if (shut) break;
   if (step.cdp) for (const [m, p] of step.cdp) { try { const v = await S(m, p || {}); if (step.say) console.log(step.say, JSON.stringify(v)); } catch (e) { console.log('cdp', m, e.message); } }
   if (step.viewport) {
     const [w, h, dpr] = step.viewport;
@@ -162,9 +164,9 @@ for (const step of plan.steps) {
     await S('Page.navigate', { url: PAGE + step.url });
     let ok = false;
     await sleep(300);
-    for (let i = 0; i < 1600; i++) { if (await evaluate('!!((window.__lh3 || window.__sk || {}).ready)')) { ok = true; break; } await sleep(150); }
+    for (let i = 0; i < 1600; i++) { if (await evaluate('!!((window.__lh3 || window.__sk || {}).ready)')) { ok = true; break; } if (i % 8 === 7 && /^Could not open/.test(await evaluate('document.getElementById("loaderText")?.textContent') || '')) break; await sleep(150); }
     loaded = step.url;
-    if (!ok) console.log('NOT READY', step.url, await evaluate('document.getElementById("loaderText")?.textContent'));
+    if (!ok) { shut = true; console.log('NOT READY', step.url, await evaluate('document.getElementById("loaderText")?.textContent')); }
     await sleep(600);
   }
   if (step.mouse) for (const m of step.mouse) { await S('Input.dispatchMouseEvent', m); await sleep(30); }
