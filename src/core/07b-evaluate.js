@@ -316,6 +316,12 @@ float sk_sunOf(vec3 P, vec3 Ng, float taps){ vec4 v = texelFetch(uSunSeen, ivec2
 #define SUN_HERE 1.0
 float sk_sunOf(vec3 P, vec3 Ng, float taps){ ${SK.PERF && SK.PERF.flatShadow ? 'return 1.0;' : 'return sk_shadowLooks(P, Ng, taps);'} }
 #endif
+/* The light of the trees comes in four programs (25b, FS_LIGHT), each with only what its points can need: 1 bark, 2 leaves nearer than 36 m, 3 leaves from 36 to 50 m, where the near rule goes over into that of the
+   crown from afar, 4 leaves beyond. The picture is the same as from one program that knew it all (0), at less than half the time: a card gives every point as much room as the longest way through a program needs */
+#ifndef CROWN_PART
+#define CROWN_PART 0
+#endif
+float sk_stem = 1.0;      /* 1 on bark. Points of a square of four that are not lit here run along all the same, so that differences can be taken */
 vec3 evaluateLighting(SKMatter m){
   float bushy_ = 0.0; SKSurface s = m.s; int kind = m.kind; float own = m.own, dist = m.dist, taps = 8.0; vec2 alike = m.alike; vec3 at = s.P, lit;
   sk_kind = kind >= 20 && m.needle > 0.5 ? 23 : kind;
@@ -324,9 +330,17 @@ vec3 evaluateLighting(SKMatter m){
 #ifndef NO_CROWNS
   if (kind >= 20) {
     vec3 V = normalize(uCamPos - s.P);
-    if (kind == 21) { { float p_ = dot(s.albedo, vec3(0.2126, 0.7152, 0.0722)); if (p_ > K_barkTop) s.albedo *= pow(K_barkTop / p_, 0.80); s.albedo *= sk_barkTan(s.albedo, s.P); } s.rough = min(s.rough, 0.86); float sh_ = sk_shadowLooks(s.P + uSunDir * 0.06 + s.Ng * 0.02, s.Ng, 8.0);
+#if CROWN_PART == 0
+    if (kind == 21)
+#endif
+#if CROWN_PART < 2
+    { { float p_ = dot(s.albedo, vec3(0.2126, 0.7152, 0.0722)); if (p_ > K_barkTop) s.albedo *= pow(K_barkTop / p_, 0.80); s.albedo *= sk_barkTan(s.albedo, s.P); } s.rough = min(s.rough, 0.86); float sh_ = sk_shadowLooks(s.P + uSunDir * 0.06 + s.Ng * 0.02, s.Ng, 8.0);
       /* four points side by side share what they saw, as on the ground, but only on one and the same stem */
-      { vec2 q_ = 0.5 - mod(floor(gl_FragCoord.xy), 2.0); float one_ = 1.0 - smoothstep(0.010, 0.030, max(length(dFdx(s.P)), length(dFdy(s.P))) / max(dist, 1.0)); sh_ = clamp(sh_ + one_ * (q_.x * clamp(dFdx(sh_), -1.0, 1.0) + q_.y * clamp(dFdy(sh_), -1.0, 1.0)), 0.0, 1.0); }
+      { vec2 q_ = 0.5 - mod(floor(gl_FragCoord.xy), 2.0); float one_ = 1.0 - smoothstep(0.010, 0.030, max(length(dFdx(s.P)), length(dFdy(s.P))) / max(dist, 1.0)); vec2 stem_ = vec2(1.0);
+#if CROWN_PART == 1
+        stem_ -= vec2(abs(dFdx(sk_stem)), abs(dFdy(sk_stem)));      /* a leaf beside it has no say */
+#endif
+        sh_ = clamp(sh_ + one_ * (q_.x * stem_.x * clamp(dFdx(sh_), -1.0, 1.0) + q_.y * stem_.y * clamp(dFdy(sh_), -1.0, 1.0)), 0.0, 1.0); }
       /* Far in a wood the sun finds a bough here and there and little else. The leaves there knew it, the stems between them did not: two in three of them stood in full sun, pale posts before dark leaves.
          One and the same rule for both now (in_ and bough_ above, tr_leafLight), seen from within only */
       float row_ = 0.0; if (uOccOn > 0.5) { vec4 r_ = sk_occ(s.P.xz); row_ = smoothstep(0.30, 0.75, max(r_.r, sk_inWood(s.P.xz))) * (1.0 - smoothstep(0.8, 1.1, (s.P.y - r_.a) / max(r_.b, 14.0))) * smoothstep(14.0, 30.0, dist) * sk_inWood(uCamPos.xz);
@@ -348,8 +362,14 @@ vec3 evaluateLighting(SKMatter m){
       if (uShow == 0 && uOccOn > 0.5) lit *= sk_stemRound(s.P, s.N, sk_sunSeen);
       if (uShow == 0) lit += warm_;
       return sk_checked(sk_fog(lit, s.P), 95, s.P); }
+#endif
+#if CROWN_PART == 4
+    vec3 far_l = tr_crownFar(s.P, s.N, V, s.albedo, s.ao, own, m.needle); sk_terms |= 127; if (uShow == 0) far_l = sk_grassHue(far_l, sk_sunShare(far_l, s.albedo)); return sk_checked(sk_fog(far_l, s.P), 127, s.P);
+#elif CROWN_PART != 1
+#if CROWN_PART != 2
     float far_c = K_crownFarOn * smoothstep(36.0, 50.0, dist); vec3 far_l = far_c > 0.0 ? tr_crownFar(s.P, s.N, V, s.albedo, s.ao, own, m.needle) : vec3(0.0);
     if (far_c >= 1.0) { sk_terms |= 127; if (uShow == 0) far_l = sk_grassHue(far_l, sk_sunShare(far_l, s.albedo)); return sk_checked(sk_fog(far_l, s.P), 127, s.P); }
+#endif
     float shadow = kind == 22 ? tr_deep(s.P, 2.4) * (0.28 + 0.54 * smoothstep(0.12, 0.62, s.ao))
                               : dist < 7.0 ? -1.0 : tr_deep(s.P, mix(3.2, 3.6, m.needle));
     float vis = kind == 22 ? mix(clamp(s.ao + 0.55 * sqrt(s.ao) * (dot(s.N, uSunDir) - 0.4 * s.N.y), 0.0, 1.0), own, smoothstep(30.0, 80.0, dist)) : own;
@@ -380,9 +400,12 @@ vec3 evaluateLighting(SKMatter m){
     /* laid on last: a gleam has the colour of the light. It lies on the leaves, it does not bleach them: never much more than what the crown gives anyway, half of its colour the leaf's own,
        and faint where one looks towards the sun, for there the light comes through the leaves and not off them (a whole edge of the wood stood there as if it were in white blossom) */
     if (uShow == 0) lit = sk_laid(lit, gleam_, 0.60, K_gleamInto, V);
+#if CROWN_PART != 2
     lit = mix(lit, far_l, far_c);
+#endif
     if (uShow == 0) lit = sk_grassHue(lit, sk_sunShare(lit, s.albedo));      /* last of all the bounds of a living green (above): the rules before them asked of a sunlit leaf at least 86 red to 100 green, in linear light a yellow green */
     sk_terms |= 2; return sk_checked(sk_fog(lit, s.P), 127, s.P);
+#endif
   }
 #endif
 #ifdef ONLY_CROWNS

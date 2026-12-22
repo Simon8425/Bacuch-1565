@@ -16,6 +16,7 @@ Build the profiling page with `node build.mjs --out dev-perf.html`.
 | `flatCrownShadow` | `tr_deep` returns 1.0 for both reflected and transmitted light (load-time). The close leaf shadow filter stays active. |
 | `flatWorld` | `sk_worldAsk` returns empty `SKWorld` (load-time) |
 | `noCrownsMain` | add `#define NO_CROWNS` to main `plate-light` (load-time) |
+| `wholeCrowns` | light the trees with one program for bark, near leaf and far crown, as before the split (compiled only if set at load; then `SK.perf('wholeCrowns', false)` switches live, for A/B) |
 | `registry` | store program objects + sources in `SK.PROGRAMS` for shader stats (load-time) |
 | `overdraw` | additive plate-fragment counting mode; set other perf flags to skip lights/post; result in `SK.OVERDRAW` (load-time; see `src/core/01-gl.js`, `08-renderer.js`) |
 | `noMainLight`, `noSky`, `noMountains`, `noAO`, `noBloom`, `noTone`, `noGrade`, `noTemporal`, `noPresent` | skip individual passes at runtime |

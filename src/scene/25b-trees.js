@@ -400,22 +400,43 @@ void main(){
   /* ---------- light: one function for every level ---------- */
 
   /* (worked out in src/core/07b-evaluate.js, with everything else that is lit) */
-  const FS_LIGHT = `
+  /* One program for bark, near leaf and far crown took as long at every point as the dearest of the three. So the points are sorted first: each gets a depth that says which program is its own, and the
+     card leaves out all others before the program begins. The depths are halves and quarters, which a float holds exactly, so they can be asked for with EQUAL; and as one program sorts for all, no point
+     on a border is lit twice or not at all */
+  const PART_AT = [0, 0.125, 0.25, 0.5, 0.75];
+  const FS_SORT = `
+${SK.GLSL_FRAME}
+uniform mediump sampler2D uG0, uG1; uniform highp sampler2D uGZ; uniform mat4 uBack; uniform vec2 uEdges; ${SK.GLSL_SPOT}
+out vec4 outColor;
+void main(){
+  ivec2 p = sk_spot(); outColor = vec4(0.0); gl_FragDepth = 1.0; if (texelFetch(uG0, p, 0).a <= 0.0) return;
+  if (floor(texelFetch(uG1, p, 0).w * 255.0 + 0.5) < 64.0) { gl_FragDepth = ${PART_AT[1]}; return; }
+  vec4 w = uBack * vec4(((vec2(p) + 0.5) / vec2(textureSize(uGZ, 0))) * 2.0 - 1.0, texelFetch(uGZ, p, 0).r * 2.0 - 1.0, 1.0); float d = distance(uCamPos, w.xyz / w.w);
+  gl_FragDepth = d < uEdges.x ? ${PART_AT[2]} : d < uEdges.y ? ${PART_AT[3]} : ${PART_AT[4]};
+}`;
+  /* part: see CROWN_PART in 07b; 0, all in one, is only for comparing (?perf=wholeCrowns) */
+  const FS_LIGHT = (part) => `
 ${SK.GLSL_FRAME}
 ${SK.GLSL_LIGHTING}
 ${OCT}
 #define ONLY_CROWNS
+#define CROWN_PART ${part}
 ${SK.GLSL_EVALUATE}
 uniform mediump sampler2D uG0, uG1, uG2; uniform highp sampler2D uGZ; uniform mat4 uBack; ${SK.GLSL_SPOT}
 out vec4 outColor;
 void main(){
   ivec2 p = sk_spot(); vec4 a = texelFetch(uG0, p, 0); float z = texelFetch(uGZ, p, 0).r; sk_dry = uLoom.x > 1;
-  vec4 w = uBack * vec4(((vec2(p) + 0.5) / vec2(textureSize(uGZ, 0))) * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); vec3 P = w.xyz / w.w, across_ = dFdx(P), upward_ = dFdy(P); if (a.a <= 0.0) discard;
+  vec4 w = uBack * vec4(((vec2(p) + 0.5) / vec2(textureSize(uGZ, 0))) * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); vec3 P = w.xyz / w.w, across_ = dFdx(P), upward_ = dFdy(P);${part ? '' : ' if (a.a <= 0.0) discard;'}
   vec4 b = texelFetch(uG1, p, 0), c = texelFetch(uG2, p, 0); vec3 V = normalize(uCamPos - P), N = tr_open(b.xy), albedo = a.rgb * a.rgb, lit;
   float code = floor(b.w * 255.0 + 0.5), kind = floor(code / 64.0), own = (code - kind * 64.0) / 63.0;
   SKMatter m; m.s.metal = 0.0; m.s.thin = 0.0; m.s.P = P; m.s.N = m.s.Ng = N; m.s.albedo = albedo; m.s.rough = 0.9; m.s.ao = a.a; m.dist = distance(uCamPos, P); m.alike = vec2(0.0); m.near_ = false; m.own = b.z;
+#if CROWN_PART == 1
+  sk_stem = 1.0 - step(0.5, kind);
+#else
   if (kind > 2.5) { m.kind = 22; m.needle = step(0.5, own); } else if (kind > 0.5) { m.kind = 20; m.needle = kind - 1.0; }
-  else { m.kind = 21; m.needle = 0.0;
+  else
+#endif
+  { m.kind = 21; m.needle = 0.0;
     /* the trunk's own round, not the furrows of its bark: asked by furrow, the shadow map answers in stripes */
     vec3 f = cross(across_, upward_); f *= sign(dot(f, V)) / max(length(f), 1e-9); if (max(length(across_), length(upward_)) < 0.02 + 0.004 * m.dist && dot(f, N) > 0.35) m.s.Ng = f; }
   lit = evaluateLighting(m);
@@ -655,12 +676,13 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
   /* What is left between a picture and the mesh it stands for, measured kind by kind (tools/look/lodtest.py): how light its leaves are painted */
   const FIT = [[/^juniper/, 0.54], [/^hazel_c/, 1.32], [/^hazel/, 1.26], [/^oak_y/, 1.65], [/^elder/, 1.26], [/^rose/, 1.10], [/^thorn/, 1.55], [/^sallow/, 1.24], [/^cherry/, 1.10], [/^willow/, 0.84], [/^linden/, 0.88], [/^apple/, 0.92], [/^alder/, 0.94], [/^ash/, 0.96], [/^spruce/, 1.02], [/./, 1]];
   /* the light of the crowns takes the Direct3D compiler 38 s, and its text is known now: begun when the page starts and not when the wood is built, twenty-five seconds in, the first picture need not wait for it (01-gl, expect) */
-  if (SK.Program.expect) SK.Program.expect(SK.GLSL_FULLSCREEN_VS, FS_LIGHT, 'trees-light');
+  const LIGHTS = [1, 2, 3, 4].map((n) => [SK.GLSL_FULLSCREEN_VS, FS_LIGHT(n), 'trees-light-' + ['bark', 'near', 'middle', 'far'][n - 1]]);
+  if (SK.Program.expect) for (const q of LIGHTS) SK.Program.expect(...q);
   SK.treeRenderer = (ctx, lib, trees, beyond) => {
     const { gl, engine } = ctx, T = lib.trees, V = T.length, M = SK.m4, needled = (t) => (t.species === 4 || t.species === 5 ? 1 : 0);
     if (V > MAX) throw new Error('more kinds of tree than the shader has room for');
     const P = (vs, fs, name) => new SK.Program(gl, vs, fs, name), plain = 'layout(location = 0) in vec2 aQuad; void main(){ gl_Position = vec4(aQuad, 0.0, 1.0); }';
-    const leafP = P(VS, FS_LEAF, 'trees-leaves'), VSW = vsOf(true), barkP = P(VSW, FS_BARK.replace('/*SCANS*/', SK.GLSL_SCANS), 'trees-bark'), peltP = P(vsOf(true, true), FS_PELT, 'trees-moss'), sunBarkP = P(VSW, FS_SUN, 'trees-sun-bark'), sunP = P(VS, FS_SUN, 'trees-sun'), lightP = P(SK.GLSL_FULLSCREEN_VS, FS_LIGHT, 'trees-light');
+    const leafP = P(VS, FS_LEAF, 'trees-leaves'), VSW = vsOf(true), barkP = P(VSW, FS_BARK.replace('/*SCANS*/', SK.GLSL_SCANS), 'trees-bark'), peltP = P(vsOf(true, true), FS_PELT, 'trees-moss'), sunBarkP = P(VSW, FS_SUN, 'trees-sun-bark'), sunP = P(VS, FS_SUN, 'trees-sun'), sortP = P(SK.GLSL_FULLSCREEN_VS, FS_SORT, 'trees-sort'), lightP = LIGHTS.map((q) => P(...q)), wholeP = SK.PERF && SK.PERF.wholeCrowns ? P(SK.GLSL_FULLSCREEN_VS, FS_LIGHT(0), 'trees-light') : null;
     const cardP = P(VS_CARD, FS_CARD(false), 'trees-far'), distantP = P(VS_CARD, FS_CARD(true), 'trees-distant'), cardSunP = P(VS_CARD, FS_CARD_SUN, 'trees-far-sun');
     const unit = (n, target, tex) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(target, tex); };
     const array = (key, srgb, size) => {
@@ -871,7 +893,15 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
         mark('tree pictures'); for (const p of [cardP, distantP]) p.use().set('uSunAt', frame.sky.sunDir).set('uViewProj', frame.viewProj).set('uCamPos', cam).set('uFlat', NOWHERE).set('uGrain', grain).set('uPicC', 13).set('uPicS', 14).set('uOuter', 1 - (frame.woodish || 0));
         cardP.use(); if (!off.card) { pictures(cardP, 0, PICS); pictures(cardP, 1, PICS + 1); }
         distantP.use(); if (!off.distant) { pictures(distantP, 0, PICS + 2); pictures(distantP, 1, PICS + 3); } if (!off.beyond) beyondMap(distantP, cam);
-        clean(); gl.bindVertexArray(null); mark('tree light'); yield 6; engine.again(true); lightP.use(); engine.bindFrame(lightP); lightP.set('uBack', M.invert(back_, frame.viewProj) || back_); engine.light(lightP, 11, off.light); clean(); gl.bindVertexArray(null);
+        clean(); gl.bindVertexArray(null); mark('tree light'); yield 6; engine.again(true); { M.invert(back_, frame.viewProj); const light = (p, more, part) => { p.use(); engine.bindFrame(p); p.set('uBack', back_); engine.light(p, 11, off.light, null, more, part); };
+          if (wholeP && SK.PERF.wholeCrowns) light(wholeP);
+          else {
+            /* the light of far crowns turned down on the desk: then every leaf goes to the program that knows both */
+            sortP.use().set('uCamPos', cam).set('uBack', back_).set('uEdges', SK.LIGHT.values[SK.LIGHT.names.indexOf('crownFarOn')] < 1 ? [-1, 1e9] : [36, 50]);
+            gl.colorMask(false, false, false, false); engine.light(sortP, 11, off.light, null, true, { sorts: true }); gl.colorMask(true, true, true, true);
+            lightP.forEach((p, i) => light(p, i < 3, { at: PART_AT[i + 1] }));
+          } }
+        clean(); gl.bindVertexArray(null);
         engine.stats.drawCalls += drawn; engine.stats.triangles += tally - told;
       },
       /* Round the walker real leaves, then boughs, and where a leaf is finer than the map, pictures taken
