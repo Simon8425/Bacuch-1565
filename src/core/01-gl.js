@@ -72,7 +72,10 @@ float sk_grassCast(float d){ return 1.0 - smoothstep(${SK.GRASS_CAST}.0 - 6.0, $
       const base = u.name.replace(/\[0\]$/, ''), was = new Int32Array(u.size); for (let j = 0; j < u.size; j++) { const l = u.size > 1 ? gl.getUniformLocation(p, base + '[' + j + ']') : loc; was[j] = l ? gl.getUniform(p, l) : 0; }
       const a = new Int32Array(u.size); for (let j = 0; j < u.size; j++) a[j] = unit++ % units; gl.uniform1iv(loc, a); lent.push([loc, was]);
     }
+    /* a corner number the program takes as a whole one must also be given as a whole one: else the draw is refused, nothing is compiled, and the first picture that needs the program stands still for it */
+    const whole = []; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_ATTRIBUTES); i < n; i++) { const a = gl.getActiveAttrib(p, i), at = a ? gl.getAttribLocation(p, a.name) : -1; if (at < 0) continue; if (a.type === gl.UNSIGNED_INT || a.type >= gl.UNSIGNED_INT_VEC2 && a.type <= gl.UNSIGNED_INT_VEC4) gl.vertexAttribI4ui(at, 0, 0, 0, 0); else if (a.type === gl.INT || a.type >= gl.INT_VEC2 && a.type <= gl.INT_VEC4) gl.vertexAttribI4i(at, 0, 0, 0, 0); else continue; whole.push(at); }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    for (const at of whole) gl.vertexAttrib4f(at, 0, 0, 0, 1);
     for (const [loc, was] of lent) gl.uniform1iv(loc, was);
     if (!was.block) gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, null); gl.bindBuffer(gl.UNIFORM_BUFFER, was.ubo);
     gl.useProgram(was.program); gl.bindVertexArray(was.vao); gl.viewport(was.view[0], was.view[1], was.view[2], was.view[3]);
@@ -216,7 +219,7 @@ float sk_grassCast(float d){ return 1.0 - smoothstep(${SK.GRASS_CAST}.0 - 6.0, $
   SK.memoryLedger = (gl) => {
     const live = new Map(), bound = {}, unit = { n: 0 }, wrap = (name, f) => { const d = gl[name].bind(gl); gl[name] = (...a) => { const q = d(...a); f(a, q); return q; }; };
     const who = () => { const l = (new Error().stack || '').split('\n').slice(3).map((x) => (/at (?:async )?([\w.$<>\[\] ]+)? ?\(?.*?:(\d+):\d+\)?$/.exec(x.trim()) || []).slice(1, 3).join('@')).filter(Boolean); return l.slice(0, 4).join(' < '); };
-    const FAT = { [gl.RGBA16F]: 8, [gl.RGBA32F]: 16, [gl.RGBA32UI]: 16, [gl.RG16F]: 4, [gl.RG32F]: 8, [gl.R16F]: 2, [gl.R8]: 1, [gl.RG8]: 2, [gl.RGB16F]: 8, [gl.R11F_G11F_B10F]: 4, [gl.DEPTH_COMPONENT32F]: 4, [gl.DEPTH_COMPONENT24]: 4, [gl.DEPTH_COMPONENT16]: 2 }, bytes = (f) => FAT[f] || 4;
+    const FAT = { [gl.RGBA16F]: 8, [gl.RGBA32F]: 16, [gl.RGBA32UI]: 16, [gl.RG16F]: 4, [gl.RG32F]: 8, [gl.R16F]: 2, [gl.R8]: 1, [gl.RG8]: 2, [gl.RGB16F]: 8, [gl.R11F_G11F_B10F]: 4, [gl.DEPTH_COMPONENT32F]: 4, [gl.DEPTH_COMPONENT24]: 4, [gl.DEPTH_COMPONENT16]: 2, [gl.R16UI]: 2, [gl.R32F]: 4, [gl.RG32UI]: 8, [gl.RGBA16UI]: 8, 0x83F0: 0.5, 0x83F1: 0.5, 0x8C4C: 0.5, 0x8C4D: 0.5, 0x83F2: 1, 0x83F3: 1, 0x8C4E: 1, 0x8C4F: 1, 0x8E8C: 1, 0x8E8D: 1, 0x8DBB: 0.5, 0x8DBD: 1 }, bytes = (f) => FAT[f] || 4;      /* the last twelve: packed four points by four (S3TC, BPTC, RGTC). Left out, the pictures of the trees were counted at four times what they take */
     const add = (o, size, tag) => { if (o) live.set(o, { size, tag, by: who() }); };
     wrap('bindBuffer', (a) => { bound[a[0]] = a[1]; }); wrap('bindVertexArray', () => { bound[gl.ELEMENT_ARRAY_BUFFER] = null; });
     wrap('bufferData', (a) => add(bound[a[0]], typeof a[1] === 'number' ? a[1] : a[1] ? a[1].byteLength : 0, 'buffer')); wrap('deleteBuffer', (a) => live.delete(a[0]));
