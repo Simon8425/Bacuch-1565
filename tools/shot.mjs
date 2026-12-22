@@ -156,7 +156,7 @@ for (const step of plan.steps) {
     await S('Page.navigate', { url: PAGE + step.url });
     let ok = false;
     await sleep(300);
-    for (let i = 0; i < 300; i++) { if (await evaluate('!!((window.__lh3 || window.__sk || {}).ready)')) { ok = true; break; } await sleep(150); }
+    for (let i = 0; i < 1600; i++) { if (await evaluate('!!((window.__lh3 || window.__sk || {}).ready)')) { ok = true; break; } await sleep(150); }
     loaded = step.url;
     if (!ok) console.log('NOT READY', step.url, await evaluate('document.getElementById("loaderText")?.textContent'));
     await sleep(600);

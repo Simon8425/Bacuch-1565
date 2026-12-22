@@ -15,6 +15,10 @@ Build the profiling page with `node build.mjs --out dev-perf.html`.
 | `flatShadow` | `sk_shadowLooks`/`sk_shadowFast`/`sk_sunOf` return 1.0 (load-time) |
 | `flatCrownShadow` | `tr_deep` returns 1.0 for both reflected and transmitted light (load-time). The close leaf shadow filter stays active. |
 | `flatWorld` | `sk_worldAsk` returns empty `SKWorld` (load-time) |
+| `flatNook` | the light of yards and under eaves (`sk_nook`, `sk_yardLight`) is one number (load-time) |
+| `flatAO` | `sk_screenAO` is one number: the reading of the half-sized map, not the making of it (load-time) |
+| `flatSkyLook` | `sk_skyLook`, the shade among blades and herbs, is one number (load-time) |
+| `flatCloud` | no clouds' shadows, no leaves overhead in `sk_leaves` (load-time) |
 | `noCrownsMain` | add `#define NO_CROWNS` to main `plate-light` (load-time) |
 | `registry` | store program objects + sources in `SK.PROGRAMS` for shader stats (load-time) |
 | `overdraw` | additive plate-fragment counting mode; set other perf flags to skip lights/post; result in `SK.OVERDRAW` (load-time; see `src/core/01-gl.js`, `08-renderer.js`) |

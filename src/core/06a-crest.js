@@ -118,7 +118,7 @@ float sk_crest(vec2 xz){
   return textureLod(uOcc, vec3(clamp(u - t, 0.5 / ${TILE}.0, 1.0 - 0.5 / ${TILE}.0) * ${TILE / LEAF}, 1.0 + t.y), 0.0)[int(t.x)];
 }
 /* leaves between this spot and the sun (x all, y needles), 0 outside the woods and beside walls */
-vec2 sk_leaves(vec3 P, vec3 sun){
+vec2 sk_leaves(vec3 P, vec3 sun){ ${SK.PERF && SK.PERF.flatCloud ? 'return vec2(0.0);' : ''}
   if (uOccOn < 0.5) return vec2(0.0); vec4 oc = sk_occ(P.xz); vec2 q = P.xz - sun.xz / max(sun.y, 0.1) * clamp(P.y - oc.a, 0.0, 20.0), u = q / 1280.0 + 0.5; if (min(min(u.x, u.y), min(1.0 - u.x, 1.0 - u.y)) < 0.01) return vec2(0.0);
   /* only where trees stand about: in the shade of a barn the tree behind it has no say */
   return (1.0 - uLeafOff) * max(texture(uOcc, vec3(u, 5.0)).rg, 0.0) * (1.0 - smoothstep(0.2, 0.7, oc.g)) * smoothstep(0.12, 0.45, max(oc.r, sk_occ(P.xz + normalize(sun.xz + 1e-4) * 4.0).r));

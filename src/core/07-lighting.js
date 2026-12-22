@@ -412,7 +412,7 @@ float sk_lookIn(vec3 P, vec3 Ng, float taps, float dice, int c, vec3 q){
 }
 /* the clouds' own shadows, wide soft patches that drift over the valley down the sun */
 uniform vec4 uCloudShade;      /* how deep, and where they have drifted to */
-float sk_cloud(vec3 P){
+float sk_cloud(vec3 P){ ${SK.PERF && SK.PERF.flatCloud ? 'return 1.0;' : ''}
   if (uCloudShade.x <= 0.0) return 1.0;
   vec2 p = (P.xz - uSunDir.xz / max(uSunDir.y, 0.2) * P.y) / 1800.0 + uCloudShade.yz;
   float k = textureLod(uOcc, vec3(fract(p), 5.0), 0.0).b;      /* drawn once for each hour: 06a */
@@ -427,7 +427,7 @@ float sk_foot = 1.0;      /* how much sky the things that stand round this very 
 float sk_house = 0.0; vec4 sk_yard = vec4(0.0);      /* the light of the yard on this very face, by rays (06c), and how far it is known */
       /* 1 on what men have built, in open land: 07b */
 float sk_skyShade = 1.0, sk_solid = 1.0;      /* sk_solid: how much of the light from all round a solid, built thing keeps; nothing shines through it, and its corners hold the dark */
-vec2 sk_skyLook(vec3 P){
+vec2 sk_skyLook(vec3 P){ ${SK.PERF && SK.PERF.flatSkyLook ? 'return vec2(0.8, 1.0);' : ''}
   if (uSkyEyeOn < 0.5) return vec2(1.0, 0.0);
   vec3 q = (uSkyEye * vec4(P, 1.0)).xyz * 0.5 + 0.5; vec2 m = abs(q.xy - 0.5); float good = smoothstep(0.5, 0.465, max(m.x, m.y)) * step(q.z, 1.0);      /* the whole box, faded only over its last 40 cm: it used to give up at 9.6 m */ if (good <= 0.0) return vec2(1.0, 0.0);
   float a = sk_ign(gl_FragCoord.xy + uShadowTurn) * 6.2831853, ref = q.z - 0.0011, tight = 0.0, wide = 0.0;
@@ -476,7 +476,7 @@ float sk_litAround(vec3 P, vec3 N, float turn){
 float sk_screenAsk(vec3 P);
 vec3 sk_screenAt = vec3(1e9); float sk_screenWas = 1.0;      /* asked twice for one point: once is enough */
 float sk_screenAO(vec3 P){ if (P == sk_screenAt) return sk_screenWas; sk_screenAt = P; return sk_screenWas = sk_screenAsk(P); }
-float sk_screenAsk(vec3 P){
+float sk_screenAsk(vec3 P){ ${SK.PERF && SK.PERF.flatAO ? 'sk_terms |= 12; sk_contact = 0.0; sk_open3 = sk_gi = vec3(0.0); sk_gather = vec4(0.0); return 0.86;' : ''}
   sk_terms |= 12; sk_contact = 0.0; sk_open3 = vec3(0.0); sk_gi = vec3(0.0); sk_gather = vec4(0.0);
   if (uAOOn < 0.5) return 1.0;
   vec4 c = uAOViewProj * vec4(P, 1.0);

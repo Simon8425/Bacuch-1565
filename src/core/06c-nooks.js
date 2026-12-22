@@ -16,7 +16,7 @@
   SK.GLSL_NOOK = `
 uniform highp sampler3D uNook; uniform vec4 uNookAt; uniform float uNookOn, uNookRef;      /* its corner (x, z), 1 / how wide, 1 / how deep */
 /* what share of the sky that an open face would see is left to one that stands here, turned to n */
-float sk_nook(vec3 P, vec3 n){
+float sk_nook(vec3 P, vec3 n){ ${SK.PERF && SK.PERF.flatNook ? 'return 0.7;' : ''}
   if (uNookOn < 0.5) return 1.0; vec3 q = P + n * (0.24 + 0.34 * max(n.y, 0.0)); vec2 u = (q.xz - uNookAt.xy) * uNookAt.zw; float e = min(min(u.x, 1.0 - u.x), min(u.y, 1.0 - u.y)); if (e <= 0.0) return 1.0;
   float h = q.y - sk_occ(q.xz).a; if (h > ${TOP}.0) return 1.0;
   float v = pow(clamp(h / ${TOP}.0, 0.0, 1.0), ${(1 / POW).toFixed(5)}) * ${(LAYERS - 1)}.0 + 0.5;
@@ -30,7 +30,7 @@ float sk_nook(vec3 P, vec3 n){
   return mix(1.0, k, smoothstep(0.0, 0.02, e) * (1.0 - smoothstep(${TOP - 2}.0, ${TOP}.0, h)));
 }
 /* all the light but the sun's own that falls on a face turned to n, over pi. a: how far it is known here; sky_: the share of the sky that is seen */
-vec4 sk_yardLight(vec3 P, vec3 Ng, vec3 n, out float sky_){
+vec4 sk_yardLight(vec3 P, vec3 Ng, vec3 n, out float sky_){ ${SK.PERF && SK.PERF.flatNook ? 'sky_ = 0.7; return vec4(0.0);' : ''}
   sky_ = 1.0; if (uNookOn < 0.5) return vec4(0.0); vec3 q = P + Ng * 0.44; vec2 u = (q.xz - uNookAt.xy) * uNookAt.zw; float e = min(min(u.x, 1.0 - u.x), min(u.y, 1.0 - u.y)); if (e <= 0.0) return vec4(0.0);
   float h = q.y - sk_occ(q.xz).a, k = smoothstep(0.0, 0.02, e) * (1.0 - smoothstep(${TOP - 2}.0, ${TOP}.0, h)); if (k <= 0.0) return vec4(0.0);
   float v = pow(clamp(h / ${TOP}.0, 0.0, 1.0), ${(1 / POW).toFixed(5)}) * ${(LAYERS - 1)}.0 + 0.5;
