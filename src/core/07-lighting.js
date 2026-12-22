@@ -141,7 +141,7 @@ vec4 mirror(vec3 P, vec3 R){
   for (int i = 0; i < 30; i++) {
     float t = 0.05 * pow(1.28, float(i) + j); vec3 q = P + R * t; vec4 c = uViewProj * vec4(q, 1.0); if (c.w <= 0.05) break; vec2 u = c.xy / c.w * 0.5 + 0.5; if (u.x < 0.0 || u.x > 1.0 || u.y < 0.0 || u.y > 1.0) break;
     ivec2 px = ivec2(u * size); float z = texelFetch(uGZ, px, 0).r; if (z < 0.999999) { vec4 w = uBack * vec4(u * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); w.xyz /= w.w; float behind = distance(uCamPos, q) - distance(uCamPos, w.xyz);
-      if (behind > 0.0 && behind < (t - was) * 1.6 + 0.10 && w.y > P.y + 0.02) { vec4 a = texelFetch(uG0, px, 0); if (a.a > 0.0) { vec4 b = texelFetch(uG1, px, 0); vec3 n = unfold(b.xy); vec2 e = min(u, 1.0 - u);
+      if (behind > 0.0 && behind < (t - was) * 1.6 + 0.10 && w.y > P.y + 0.02) { vec4 a = texelFetch(uG0, px, 0); if (a.a > 0.0 && texelFetch(uG2, px, 0).a < 0.99) { vec4 b = texelFetch(uG1, px, 0); vec3 n = unfold(b.xy); vec2 e = min(u, 1.0 - u);
         return vec4(a.rgb * a.rgb * (textureLod(uIrradiance, n, 0.0).rgb * uSkyK * a.a + uSunColor * max(dot(n, uSunDir), 0.0) * 0.45) * 0.9, smoothstep(0.0, 0.06, min(e.x, e.y))); } } }
     was = t;
   }
@@ -158,7 +158,7 @@ float sk_touch(vec3 P, vec3 Ng, vec3 to){
 void main(){
   ivec2 p = sk_spot(); vec4 a = texelFetch(uG0, p, 0); sk_dry = uLoom.x > 1;
 #if PLATE_PART == 0
-  if (a.a <= 0.0) discard;
+  if (a.a <= 0.0 || texelFetch(uG2, p, 0).a > 0.99) discard;      /* a one there: a tree, which has a light of its own (25b) */
 #endif
   vec4 b = texelFetch(uG1, p, 0), c = texelFetch(uG2, p, 0); float z = texelFetch(uGZ, p, 0).r;
   vec4 w = uBack * vec4(((vec2(p) + 0.5) / vec2(textureSize(uGZ, 0))) * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
@@ -221,10 +221,12 @@ void main(){
 uniform mediump sampler2D uG0, uG2; ${SK.GLSL_SPOT}
 out vec4 outColor;
 void main(){
-  ivec2 p = sk_spot(); outColor = vec4(0.0); gl_FragDepth = 1.0; if (texelFetch(uG0, p, 0).a <= 0.0) return; vec4 c = texelFetch(uG2, p, 0); int kind = int(c.a * 255.0 + 0.5) & 15;
+  ivec2 p = sk_spot(); outColor = vec4(0.0); gl_FragDepth = 1.0; if (texelFetch(uG0, p, 0).a <= 0.0) return; vec4 c = texelFetch(uG2, p, 0); if (c.a > 0.99) return; int kind = int(c.a * 255.0 + 0.5) & 15;      /* only trees write a one there */
   gl_FragDepth = kind <= 3 ? (c.g > 0.0 ? ${SK.PLATE_AT[4]} : ${SK.PLATE_AT[1]}) : kind == 4 || kind == 5 ? ${SK.PLATE_AT[2]} : kind >= 8 ? ${SK.PLATE_AT[3]} : ${SK.PLATE_AT[4]};
 }`;
-  SK.GLSL_PLATE_PART = (part) => `#define PLATE_PART ${part}\n` + ['uShow', 'uSwap', 'uCheck'].reduce((s, u) => s.replace(new RegExp('(uniform [^;]*)\\b' + u + '\\b'), '$1' + u + '_').replace(new RegExp('\\b' + u + '\\b', 'g'), '0'), SK.GLSL_PLATE_LIGHT());
+  /* a light without the views of the laboratory in it (SK.SHOW, SWAP, CHECK, GREY): each of them carried the shadow maps with it once more, and the compiler wrote them all out */
+  SK.GLSL_BARE = (text) => [['uShow', '0'], ['uSwap', '0'], ['uCheck', '0'], ['uGrey', '0.0']].reduce((s, [u, none]) => s.replace(new RegExp('(uniform [^;]*)\\b' + u + '\\b'), '$1' + u + '_').replace(new RegExp('\\b' + u + '\\b', 'g'), none), text); SK.inLab = () => !!(SK.CHECK || SK.SHOW || SK.SWAP || SK.GREY);
+  SK.GLSL_PLATE_PART = (part) => `#define PLATE_PART ${part}\n` + SK.GLSL_BARE(SK.GLSL_PLATE_LIGHT());
   /* THE SUN BY ITSELF. Whether the sun reaches a point hardly changes from one picture to the next, and it was asked from the beginning every time, up to seventeen looks at the maps. Now the answer is kept, in a sheet of
      its own at the points the loom works at, and looked for again where the point lay in the last picture (as far off, the same sort of thing, the wind's doing taken back). Then
        what is turned from the sun       is not asked at all; leaves and blades always count as turned to it, for it shines through them

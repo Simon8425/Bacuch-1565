@@ -434,8 +434,10 @@ void main(){
       gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
       gl.bufferData(gl.ARRAY_BUFFER, geo.vertices, gl.STATIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geo.indices, gl.STATIC_DRAW);
-      geo.vbo = vbo; geo.ibo = ibo;
+      /* Half the room where the corners can be told apart by two bytes. The last number, 65535, means "start anew" to the card and is never used */
+      const few = geo.vertices.byteLength / SK.STRIDE <= 65535;
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, few ? Uint16Array.from(geo.indices) : geo.indices, gl.STATIC_DRAW);
+      geo.vbo = vbo; geo.ibo = ibo; geo.type = few ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT; geo.wide = few ? 2 : 4;
       return geo;
     };
     const makeVao = (geo, instances) => {
@@ -668,8 +670,8 @@ void main(){
           const geo = useLow && obj.low ? obj.low : obj.geo;
           program.set('uModel', obj.model).set('uTint', obj.tint).set('uWindAmp', obj.windAmp);
           gl.bindVertexArray(useLow && obj.low ? obj.lowVao : obj.vao);
-          if (obj.instances) gl.drawElementsInstanced(gl.TRIANGLES, geo.count, gl.UNSIGNED_INT, 0, obj.instanceCount);
-          else gl.drawElements(gl.TRIANGLES, geo.count, gl.UNSIGNED_INT, 0);
+          if (obj.instances) gl.drawElementsInstanced(gl.TRIANGLES, geo.count, geo.type, 0, obj.instanceCount);
+          else gl.drawElements(gl.TRIANGLES, geo.count, geo.type, 0);
           return (geo.count / 3) * (obj.instances ? obj.instanceCount : 1);
         };
         const nearTo = (p, b) => Math.hypot(Math.max(b.min[0] - p[0], 0, p[0] - b.max[0]), Math.max(b.min[1] - p[1], 0, p[1] - b.max[1]), Math.max(b.min[2] - p[2], 0, p[2] - b.max[2]));
@@ -716,9 +718,9 @@ void main(){
         const who_ = (n) => { const W = SK.WHOS || (SK.WHOS = ['?']); let i = W.indexOf(n); if (i < 0) i = W.push(n) - 1; return i; }; SK.who = who_;
         const draw_ = (c) => { gl.enable(gl.DEPTH_TEST); gl.depthMask(true); noBlend(); SK.WHO = who_(c.name); c.draw(frame); SK.WHO = 0; }, solid = customs.filter((c) => c.visible && c.layer === 'opaque' && c.draw);
         /* the crowns first: what they hide is never painted */
-        for (const c of solid) if (c.name === 'trees') { gl.enable(gl.DEPTH_TEST); gl.depthMask(true); noBlend(); SK.WHO = who_(c.name); if (c.steps) yield* c.steps(frame); else c.draw(frame); SK.WHO = 0; }
+        frame.oneSheet = false; for (const c of solid) if (c.name === 'trees') { gl.enable(gl.DEPTH_TEST); gl.depthMask(true); noBlend(); SK.WHO = who_(c.name); if (c.steps) yield* c.steps(frame); else c.draw(frame); SK.WHO = 0; }
         yield PARTS.crowns; engine.again(false);
-        mark('models'); engine.plates();
+        mark('models'); if (frame.oneSheet) engine.again(true); else engine.plates();      /* the crowns may lie in the same plates (25b, light) */
         const ready = new Set(); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true); noBlend();
         for (const obj of visible) {
           const p = obj.instances ? programs.litInst : programs.lit;
@@ -752,6 +754,7 @@ void main(){
           gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D_ARRAY, textures.foliage);
         }
         yield PARTS.light; engine.again(false);
+        if (frame.oneSheet) { for (const c of solid) if (c.name === 'trees') c.light(frame); yield 6; engine.again(false); }
         for (const c of solid) if (!c.plates && c.name !== 'trees') { mark(c.name); draw_(c); engine.now = c.name; yield 0.1; engine.again(false); }      /* a piece each, so that whoever hands the picture over piece by piece (the first pictures, 99-main) never has many new shaders in one */
 
         mark('sky');      /* 3: the sky wherever nothing was drawn */

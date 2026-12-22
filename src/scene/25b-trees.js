@@ -192,6 +192,9 @@ void main(){
   gl_Position = uViewProj * vec4(world, 1.0);
 }`;
   const VS = vsOf(false);
+  /* A shader that may throw a point away (discard) keeps the card from finding out what hides what before it paints, so leaves behind others are painted in full and painted over. Taken in two halves
+     the same text costs each point of the screen one painting (GTX 1650, 1080p: 3 to 6 ms of 100, bark and leaves together). only_: the question whether anything is there at all, for the depth alone. sure_: the whole text without the throwing away, for where that is settled already */
+  const only_ = (fs) => fs.slice(0, fs.lastIndexOf('discard;') + 8).replace(/layout\(location = \d\) out vec4 g\d;/g, '') + '\n}', sure_ = (fs) => fs.replace(/\bdiscard\b/g, '{}');
   /* the pixels a tree shares with its next level while one gives way to the other */
   const FADE = `
 flat in vec2 vFade;
@@ -406,10 +409,10 @@ void main(){
   const PART_AT = [0, 0.125, 0.25, 0.5, 0.75];
   const FS_SORT = `
 ${SK.GLSL_FRAME}
-uniform mediump sampler2D uG0, uG1; uniform highp sampler2D uGZ; uniform mat4 uBack; uniform vec2 uEdges; ${SK.GLSL_SPOT}
+uniform mediump sampler2D uG0, uG1, uG2; uniform highp sampler2D uGZ; uniform mat4 uBack; uniform vec2 uEdges; ${SK.GLSL_SPOT}
 out vec4 outColor;
 void main(){
-  ivec2 p = sk_spot(); outColor = vec4(0.0); gl_FragDepth = 1.0; if (texelFetch(uG0, p, 0).a <= 0.0) return;
+  ivec2 p = sk_spot(); outColor = vec4(0.0); gl_FragDepth = 1.0; if (texelFetch(uG0, p, 0).a <= 0.0 || texelFetch(uG2, p, 0).a < 0.99) return;      /* only trees write a one there */
   if (floor(texelFetch(uG1, p, 0).w * 255.0 + 0.5) < 64.0) { gl_FragDepth = ${PART_AT[1]}; return; }
   vec4 w = uBack * vec4(((vec2(p) + 0.5) / vec2(textureSize(uGZ, 0))) * 2.0 - 1.0, texelFetch(uGZ, p, 0).r * 2.0 - 1.0, 1.0); float d = distance(uCamPos, w.xyz / w.w);
   gl_FragDepth = d < uEdges.x ? ${PART_AT[2]} : d < uEdges.y ? ${PART_AT[3]} : ${PART_AT[4]};
@@ -426,7 +429,7 @@ uniform mediump sampler2D uG0, uG1, uG2; uniform highp sampler2D uGZ; uniform ma
 out vec4 outColor;
 void main(){
   ivec2 p = sk_spot(); vec4 a = texelFetch(uG0, p, 0); float z = texelFetch(uGZ, p, 0).r; sk_dry = uLoom.x > 1;
-  vec4 w = uBack * vec4(((vec2(p) + 0.5) / vec2(textureSize(uGZ, 0))) * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); vec3 P = w.xyz / w.w, across_ = dFdx(P), upward_ = dFdy(P);${part ? '' : ' if (a.a <= 0.0) discard;'}
+  vec4 w = uBack * vec4(((vec2(p) + 0.5) / vec2(textureSize(uGZ, 0))) * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); vec3 P = w.xyz / w.w, across_ = dFdx(P), upward_ = dFdy(P);${part ? '' : ' if (a.a <= 0.0 || texelFetch(uG2, p, 0).a < 0.99) discard;'}
   vec4 b = texelFetch(uG1, p, 0), c = texelFetch(uG2, p, 0); vec3 V = normalize(uCamPos - P), N = tr_open(b.xy), albedo = a.rgb * a.rgb, lit;
   float code = floor(b.w * 255.0 + 0.5), kind = floor(code / 64.0), own = (code - kind * 64.0) / 63.0;
   SKMatter m; m.s.metal = 0.0; m.s.thin = 0.0; m.s.P = P; m.s.N = m.s.Ng = N; m.s.albedo = albedo; m.s.rough = 0.9; m.s.ao = a.a; m.dist = distance(uCamPos, P); m.alike = vec2(0.0); m.near_ = false; m.own = b.z;
@@ -676,23 +679,19 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
   /* What is left between a picture and the mesh it stands for, measured kind by kind (tools/look/lodtest.py): how light its leaves are painted */
   const FIT = [[/^juniper/, 0.54], [/^hazel_c/, 1.32], [/^hazel/, 1.26], [/^oak_y/, 1.65], [/^elder/, 1.26], [/^rose/, 1.10], [/^thorn/, 1.55], [/^sallow/, 1.24], [/^cherry/, 1.10], [/^willow/, 0.84], [/^linden/, 0.88], [/^apple/, 0.92], [/^alder/, 0.94], [/^ash/, 0.96], [/^spruce/, 1.02], [/./, 1]];
   /* the light of the crowns takes the Direct3D compiler 38 s, and its text is known now: begun when the page starts and not when the wood is built, twenty-five seconds in, the first picture need not wait for it (01-gl, expect) */
-  const LIGHTS = [1, 2, 3, 4].map((n) => [SK.GLSL_FULLSCREEN_VS, FS_LIGHT(n), 'trees-light-' + ['bark', 'near', 'middle', 'far'][n - 1]]);
+  const LIGHTS = [1, 2, 3, 4].map((n) => [SK.GLSL_FULLSCREEN_VS, SK.GLSL_BARE(FS_LIGHT(n)), 'trees-light-' + ['bark', 'near', 'middle', 'far'][n - 1]]);
   if (SK.Program.expect) for (const q of LIGHTS) SK.Program.expect(...q);
   SK.treeRenderer = (ctx, lib, trees, beyond) => {
     const { gl, engine } = ctx, T = lib.trees, V = T.length, M = SK.m4, needled = (t) => (t.species === 4 || t.species === 5 ? 1 : 0);
     if (V > MAX) throw new Error('more kinds of tree than the shader has room for');
     const P = (vs, fs, name) => new SK.Program(gl, vs, fs, name), plain = 'layout(location = 0) in vec2 aQuad; void main(){ gl_Position = vec4(aQuad, 0.0, 1.0); }';
-    const leafP = P(VS, FS_LEAF, 'trees-leaves'), VSW = vsOf(true), barkP = P(VSW, FS_BARK.replace('/*SCANS*/', SK.GLSL_SCANS), 'trees-bark'), peltP = P(vsOf(true, true), FS_PELT, 'trees-moss'), sunBarkP = P(VSW, FS_SUN, 'trees-sun-bark'), sunP = P(VS, FS_SUN, 'trees-sun'), sortP = P(SK.GLSL_FULLSCREEN_VS, FS_SORT, 'trees-sort'), lightP = LIGHTS.map((q) => P(...q)), wholeP = SK.PERF && SK.PERF.wholeCrowns ? P(SK.GLSL_FULLSCREEN_VS, FS_LIGHT(0), 'trees-light') : null;
+    const VSW = vsOf(true), barkP = P(VSW, FS_BARK.replace('/*SCANS*/', SK.GLSL_SCANS), 'trees-bark'), peltP = P(vsOf(true, true), FS_PELT, 'trees-moss'), sunBarkP = P(VSW, FS_SUN, 'trees-sun-bark'), sunP = P(VS, FS_SUN, 'trees-sun'), sortP = P(SK.GLSL_FULLSCREEN_VS, FS_SORT, 'trees-sort'), lightP = LIGHTS.map((q) => P(...q)), wholeOf = () => wholeP || (wholeP = P(SK.GLSL_FULLSCREEN_VS, FS_LIGHT(0), 'trees-light')); let wholeP = SK.PERF && SK.PERF.wholeCrowns ? P(SK.GLSL_FULLSCREEN_VS, FS_LIGHT(0), 'trees-light') : null;      /* made when a view of the laboratory first asks for it */
+    /* leaves in two halves, the depth and then the paint; and the bark for where no bough can reach into a room. SK.perf('treeWhole'): in one, as before (made only when asked for) */
+    const leafHalves = [P(VS, only_(FS_LEAF), 'trees-leaves-depth'), P(VS, sure_(FS_LEAF), 'trees-leaves-sure')], barkSure = P(VSW, sure_(FS_BARK.replace('/*SCANS*/', SK.GLSL_SCANS)), 'trees-bark-sure'); let leafP = null; const leafWhole = () => leafP || (leafP = P(VS, FS_LEAF, 'trees-leaves'));
     const cardP = P(VS_CARD, FS_CARD(false), 'trees-far'), distantP = P(VS_CARD, FS_CARD(true), 'trees-distant'), cardSunP = P(VS_CARD, FS_CARD_SUN, 'trees-far-sun');
     const unit = (n, target, tex) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(target, tex); };
     const array = (key, srgb, size) => {
-      const set = lib.textures, tex = gl.createTexture(); unit(15, gl.TEXTURE_2D_ARRAY, tex);
-      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 8, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, size, size, set.length);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      set.forEach((t, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, t[key]));
-      gl.generateMipmap(gl.TEXTURE_2D_ARRAY); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      const aniso = gl.getExtension('EXT_texture_filter_anisotropic'); if (aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, (SK.sown && SK.sown('sharp') ? 8 : 4));
-      gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); return tex;
+      const set = lib.textures, s = SK.pack.stack(gl, { size, layers: set.length, levels: 8, srgb, plain: !srgb /* the lie of every needle: packed it came out 28 to 32 dB, too coarse, and it is small */, aniso: SK.sown && SK.sown('sharp') ? 8 : 4 }); set.forEach((t, i) => s.put(i, t[key])); return s.finish();
     };
     const texC = array('c', true, 1024), texS = array('s', false, 1024);
 
@@ -710,7 +709,8 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
         const at = (i, n, type, norm, off) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, type, norm, 28, off); };
         at(0, 3, gl.SHORT, false, 0); gl.enableVertexAttribArray(1); gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_SHORT, 28, 6);
         at(2, 4, gl.BYTE, true, 8); at(3, 4, gl.UNSIGNED_BYTE, true, 12); at(4, 2, gl.HALF_FLOAT, false, 16); at(8, 4, gl.BYTE, true, 20); at(9, 4, gl.BYTE, true, 24);
-        SK.glx.buffer(gl, l.indices, gl.STATIC_DRAW, gl.ELEMENT_ARRAY_BUFFER); hook(); gl.bindVertexArray(null);
+        const few = l.vertices.byteLength / 28 <= 65535; l.type = few ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT; l.wide = few ? 2 : 4;
+        SK.glx.buffer(gl, few ? Uint16Array.from(new Uint32Array(l.indices.slice().buffer)) : l.indices, gl.STATIC_DRAW, gl.ELEMENT_ARRAY_BUFFER); hook(); gl.bindVertexArray(null);
         l.count = l.indices.byteLength / 4; l.wood = l.woodTris * 3; l.vertices = l.indices = null;
       }
     }
@@ -747,7 +747,7 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
           for (let j = 0; j < GRID; j++) for (let i = 0; i < GRID; i++) {
             const d = sideOf(j * GRID + i);
             const view = M.lookAt(M.create(), [mid[0] + d[0] * 2 * r, mid[1] + d[1] * 2 * r, mid[2] + d[2] * 2 * r], mid, d[1] > 0.999 ? [0, 0, -1] : [0, 1, 0]), vp = M.multiply(M.create(), M.ortho(M.create(), -r, r, -r, r, r, 3 * r), view);
-            gl.viewport(i * w, j * w, w, w); take.set('uViewProj', vp).set('uToward', [d[0], d[1], d[2], 0]); gl.drawElementsInstanced(gl.TRIANGLES, l.count, gl.UNSIGNED_INT, 0, 1);
+            gl.viewport(i * w, j * w, w, w); take.set('uViewProj', vp).set('uToward', [d[0], d[1], d[2], 0]); gl.drawElementsInstanced(gl.TRIANGLES, l.count, l.type, 0, 1);
           }
           gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(quad); unit(13, gl.TEXTURE_2D_ARRAY, null); unit(14, gl.TEXTURE_2D_ARRAY, null); unit(8, gl.TEXTURE_2D_ARRAY, null);
           const show = (p, texs) => { texs.forEach(([name, tex], i) => { unit(12 + i, gl.TEXTURE_2D, tex); p.set(name, 12 + i); }); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
@@ -762,7 +762,7 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
           }
           for (let i = 12; i < 15; i++) unit(i, gl.TEXTURE_2D, null);
         });
-        unit(15, gl.TEXTURE_2D_ARRAY, g.S); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+        unit(15, gl.TEXTURE_2D_ARRAY, g.S); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); if (SK.pack.can(gl)) g.S = SK.pack.whole(gl, g.S, { size: half, layers, levels: levels - 1, wrap: gl.CLAMP_TO_EDGE });
         gl.bindFramebuffer(gl.FRAMEBUFFER, null); for (const f of [midF, out, blocksF]) if (f) gl.deleteFramebuffer(f); for (const m of [...mids, blocks]) if (m) gl.deleteTexture(m);
       }
       gl.deleteFramebuffer(fineF); gl.deleteRenderbuffer(z); for (const t of fine) gl.deleteTexture(t); gl.bindVertexArray(null);
@@ -814,7 +814,7 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
         const b = order[i], n = count[b]; if (!n) continue; const t = T[b % V], [lv, share_, grow_] = STEPS[Math.floor(b / V)], nd = needled(t), share = nd ? Math.pow(share_, 0.6) : share_, grow = nd ? 1 + (grow_ - 1) * 0.5 : grow_, l = t.levels[lv], some = Math.floor((l.count - l.wood) / 6 * share) * 6;
         const first = part === 'leaves' ? l.wood : 0, many = part === 'leaves' ? some : part === 'bark' ? woodTo(l, near_[b]) : part === 'pelt' ? (near_[b] < 8 && t.name[0] !== 'b' ? woodTo(l, 45) : 0) : 0; if (!many) continue;
         if (part !== 'leaves') setBark(p, t).set('uGrow', 1); else setTree(p, t, grow).set('uThin', lv ? 0.05 : 0);
-        gl.bindVertexArray(l.vao); from_(start[b]); gl.drawElementsInstanced(gl.TRIANGLES, many, gl.UNSIGNED_INT, first * 4, n); tally += many / 3 * n; drawn++;
+        gl.bindVertexArray(l.vao); from_(start[b]); gl.drawElementsInstanced(gl.TRIANGLES, many, l.type, first * l.wide, n); tally += many / 3 * n; drawn++;
         since += many / 3 * n; if (since > 4e5) { yield since / 4e5; since = 0; p.use(); }
       }
     };
@@ -882,27 +882,34 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
         }
         tally = 0; drawn = 0; hand();
         const still = frame.aa !== 'temporal', step = still || frame.cut ? 0 : frame.dt || 0, grain = still ? 0 : (frame.tick % 32) * 5.588238;      /* the dice of every leaf's edge fall anew each picture: thrown once for good they stood on the screen as a raster of dots no smoothing could take away */
-        gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LESS); clean(); engine.plates();
+        gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LESS); clean(); engine.plates(); frame.oneSheet = !SK.NOONESHEET && !SK.PARTSOFT && !off.light && engine.loom()[0] === 1;
         TOWARD[0] = cam[0]; TOWARD[1] = cam[1]; TOWARD[2] = cam[2]; TOWARD[3] = 1;
-        for (const p of [barkP, leafP, peltP]) p.use().set('uSunAt', frame.sky.sunDir).set('uViewProj', frame.viewProj).set('uCamPos', cam).set('uTime', frame.time).set('uWind', frame.wind).set('uStep', step).set('uGrain', grain).set('uScreen', engine.size).set('uStill', 0).set('uFace', SK.treeFace).set('uToward', TOWARD);
-        for (const p of [barkP, leafP]) { p.use(); engine.lighting.rooms(p, frame); }
+        const two = !(SK.PERF && SK.PERF.treeWhole), woods = two ? [barkP, barkSure] : [barkP], leaves = two ? leafHalves : [leafWhole()]; for (const p of [...woods, ...leaves, peltP]) p.use().set('uSunAt', frame.sky.sunDir).set('uViewProj', frame.viewProj).set('uCamPos', cam).set('uTime', frame.time).set('uWind', frame.wind).set('uStep', step).set('uGrain', grain).set('uScreen', engine.size).set('uStill', 0).set('uFace', SK.treeFace).set('uToward', TOWARD);
+        let indoors = 0; for (const p of [...woods, ...leaves]) { p.use(); indoors = engine.lighting.rooms(p, frame); }
+        const wood = indoors || !two ? barkP : barkSure;      /* only by a house can a bough reach into a room and be cut there */
+        /* the depth first and nothing else, then the paint where the depth is the very same */
+        const half = (i, of) => { if (of < 2) return; gl.colorMask(!!i, !!i, !!i, !!i); gl.depthMask(!i); gl.depthFunc(i ? gl.EQUAL : gl.LESS); }, whole = () => { gl.colorMask(true, true, true, true); gl.depthMask(true); gl.depthFunc(gl.LESS); };
         let told = 0; const mark = (n) => { engine.stats.triangles += tally - told; told = tally; engine.prof.mark(n); }; mark('tree bark'); if (!off.mesh) {
-          barkP.use().set('uAlbedo', 8).set('uSurface', 9); SK.scans.bind(8, 9); SK.GROUND.bind(gl, barkP); meshes(barkP, 'bark'); clean(); mark('tree leaves'); yield 10; engine.again(true); let nth = 0; unit(8, gl.TEXTURE_2D_ARRAY, engine.textures.albedo); unit(9, gl.TEXTURE_2D_ARRAY, engine.textures.surface);
-          leafP.use().set('uTreeC', 13).set('uTreeS', 14); unit(13, gl.TEXTURE_2D_ARRAY, texC); unit(14, gl.TEXTURE_2D_ARRAY, texS); for (const w of meshParts(leafP, 'leaves')) { yield w * Math.max(2.5, 9 / ++nth); engine.again(true); leafP.use(); }
+          wood.use().set('uAlbedo', 8).set('uSurface', 9); SK.scans.bind(8, 9); SK.GROUND.bind(gl, wood); meshes(wood, 'bark'); clean(); mark('tree leaves'); yield 10; engine.again(true); let nth = 0; unit(8, gl.TEXTURE_2D_ARRAY, engine.textures.albedo); unit(9, gl.TEXTURE_2D_ARRAY, engine.textures.surface);
+          unit(13, gl.TEXTURE_2D_ARRAY, texC); unit(14, gl.TEXTURE_2D_ARRAY, texS); for (let i = 0; i < leaves.length; i++) { const p = leaves[i].use().set('uTreeC', 13).set('uTreeS', 14); half(i, leaves.length); for (const w of meshParts(p, 'leaves')) { whole(); yield w * Math.max(2.5, 9 / ++nth) / leaves.length; engine.again(true); half(i, leaves.length); p.use(); } } whole();
         }
         mark('tree pictures'); for (const p of [cardP, distantP]) p.use().set('uSunAt', frame.sky.sunDir).set('uViewProj', frame.viewProj).set('uCamPos', cam).set('uFlat', NOWHERE).set('uGrain', grain).set('uPicC', 13).set('uPicS', 14).set('uOuter', 1 - (frame.woodish || 0));
         cardP.use(); if (!off.card) { pictures(cardP, 0, PICS); pictures(cardP, 1, PICS + 1); }
         distantP.use(); if (!off.distant) { pictures(distantP, 0, PICS + 2); pictures(distantP, 1, PICS + 3); } if (!off.beyond) beyondMap(distantP, cam);
-        clean(); gl.bindVertexArray(null); mark('tree light'); yield 6; engine.again(true); { M.invert(back_, frame.viewProj); const light = (p, more, part) => { p.use(); engine.bindFrame(p); p.set('uBack', back_); engine.light(p, 11, off.light, null, more, part); };
-          if (wholeP && SK.PERF.wholeCrowns) light(wholeP);
+        clean(); gl.bindVertexArray(null); if (!frame.oneSheet) { mark('tree light'); yield 6; engine.again(true); this.light(frame); } else mark('models');
+        engine.stats.drawCalls += drawn; engine.stats.triangles += tally - told;
+      },
+      /* The crowns' own light. Where every point of the screen is lit it waits until houses, grass and ground stand in the same plates (08): a crown behind a wall is then never lit at all. SK.NOONESHEET = true: at once, as before */
+      light(frame) {
+        const off = SK.OFF || {}; if (frame.oneSheet) engine.prof.mark('tree light'); { M.invert(back_, frame.viewProj); const light = (p, more, part) => { p.use(); engine.bindFrame(p); p.set('uBack', back_); engine.light(p, 11, off.light, null, more, part); };
+          if (SK.inLab() || wholeP && SK.PERF.wholeCrowns) light(wholeOf());
           else {
             /* the light of far crowns turned down on the desk: then every leaf goes to the program that knows both */
-            sortP.use().set('uCamPos', cam).set('uBack', back_).set('uEdges', SK.LIGHT.values[SK.LIGHT.names.indexOf('crownFarOn')] < 1 ? [-1, 1e9] : [36, 50]);
+            sortP.use().set('uCamPos', frame.camPos).set('uBack', back_).set('uEdges', SK.LIGHT.values[SK.LIGHT.names.indexOf('crownFarOn')] < 1 ? [-1, 1e9] : [36, 50]);
             gl.colorMask(false, false, false, false); engine.light(sortP, 11, off.light, null, true, { sorts: true }); gl.colorMask(true, true, true, true);
             lightP.forEach((p, i) => light(p, i < 3, { at: PART_AT[i + 1] }));
           } }
         clean(); gl.bindVertexArray(null);
-        engine.stats.drawCalls += drawn; engine.stats.triangles += tally - told;
       },
       /* Round the walker real leaves, then boughs, and where a leaf is finer than the map, pictures taken
          from the sun. Which of them, goes by how wide the map is */
