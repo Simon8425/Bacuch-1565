@@ -32,14 +32,15 @@ const serveSelf = async () => {
       res.writeHead(200, { 'Content-Type': TYPE[f.split('.').pop()] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-store' }); createReadStream(f).on('error', () => res.destroy()).pipe(res);
     } catch { res.writeHead(404); res.end(); }
   });
-  await new Promise((r) => server.listen(0, 'localhost', r)); PAGE = `http://localhost:${server.address().port}/${m[1]}`;
+  await new Promise((r) => server.listen(Number(process.env.BACUCH_PORT) || 0, 'localhost', r)); PAGE = `http://localhost:${server.address().port}/${m[1]}`;
 };
 const OUT = resolve(outArg || join(dirname(resolve(planFile)), 'shots'));
 mkdirSync(OUT, { recursive: true });
 const plan = JSON.parse(readFileSync(planFile, 'utf8'));
 /* one headless browser at a time across every caller */
 /* one lock for this computer, not for a folder: the worktrees of the helpers share one graphics card (and sixteen gigabytes of memory, which two games at once would fill) */
-const SHARED = join(homedir(), '.cache', 'bacuch'); mkdirSync(SHARED, { recursive: true });
+const SHARED = process.env.BACUCH_CACHE || join(homedir(), '.cache', 'bacuch');      /* BACUCH_CACHE=<folder>: kept elsewhere, for a computer whose first disk is full */
+ mkdirSync(SHARED, { recursive: true });
 const LOCK = join(SHARED, 'shot-lock');
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 /* first come, first served: each run takes a numbered ticket and only the oldest living one may
@@ -90,11 +91,14 @@ await serveSelf();
 const BIN = process.env.CHROME || [`${homedir()}/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   ...['ProgramFiles', 'ProgramFiles(x86)', 'LOCALAPPDATA'].filter((k) => process.env[k]).map((k) => join(process.env[k], 'Google', 'Chrome', 'Application', 'chrome.exe'))].find((f) => existsSync(f));
 if (!BIN) { console.error('no Chrome found: name one with CHROME=<path>'); process.exit(2); }
-const profile = join(tmpdir(), 'lh3-chrome-' + process.pid);
+/* BACUCH_PROFILE=<folder>: the browser's profile is kept from run to run, and with it the shaders the driver has compiled: under Direct3D that is minutes of every first load. With BACUCH_PORT=<number> the page also
+   keeps its address, so what it remembers itself (01-gl, REMEMBERING) is found again. Without them every run is a first visit */
+const KEEP = process.env.BACUCH_PROFILE, profile = KEEP || join(tmpdir(), 'lh3-chrome-' + process.pid);
 const args = ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--mute-audio'];
 if (!plan.softwareGL) args.push(...(process.platform === 'darwin' ? ['--use-angle=metal'] : []), '--enable-gpu', '--ignore-gpu-blocklist', '--enable-gpu-rasterization');
 const chrome = spawn(BIN, args, { stdio: ['ignore', 'ignore', 'pipe'] });
-const kill = () => { try { chrome.kill('SIGKILL'); } catch {} try { rmSync(profile, { recursive: true, force: true }); } catch {} };
+/* Windows holds the files of a browser for a moment after it is gone: the profile is asked away again until it goes */
+const kill = () => { try { chrome.kill('SIGKILL'); } catch {} if (!KEEP) try { rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch {} };
 /* stopped from outside, or its reader gone: never leave a browser behind, it holds gigabytes of the card's memory */
 for (const q of ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGPIPE']) process.on(q, () => { kill(); process.exit(1); });
 process.stdout.on('error', () => { kill(); process.exit(1); }); process.on('exit', kill);
@@ -177,6 +181,7 @@ for (const step of plan.steps) {
 }
 for (const [p, n] of seen) if (n > 2) console.log(`(repeated ${n} times) ${p.slice(0, 200)}`);
 clearTimeout(watchdog);
+if (KEEP) { send('Browser.close').catch(() => {}); await Promise.race([new Promise((r) => chrome.on('exit', r)), sleep(15000)]); }      /* asked to go, it writes down what it has compiled; killed, it does not */
 ws.close();
 kill();
 process.exit(0);
