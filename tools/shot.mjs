@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process'; import { createServer } from 'node:h
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync, existsSync, createReadStream } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { homedir, tmpdir } from 'node:os';
-import { resolve, join, dirname } from 'node:path';
+import { resolve, join, dirname, sep } from 'node:path';
 
 /* the owner can pause all browser testing: while tools/.no-browser exists, nothing starts */
 if (existsSync(join(dirname(fileURLToPath(import.meta.url)), '.no-browser'))) {
@@ -27,7 +27,7 @@ const serveSelf = async () => {
   const m = /^http:\/\/localhost:5188\/(.*)$/.exec(PAGE); if (!m) return;
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..'), TYPE = { html: 'text/html; charset=utf-8', js: 'text/javascript', mjs: 'text/javascript', json: 'application/json', css: 'text/css', png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', woff2: 'font/woff2', svg: 'image/svg+xml' };
   const server = createServer((req, res) => {
-    let f = resolve(root, '.' + decodeURIComponent(req.url.split('?')[0])); if (f !== root && !f.startsWith(root + '/')) { res.writeHead(403); res.end(); return; }
+    let f = resolve(root, '.' + decodeURIComponent(req.url.split('?')[0])); if (f !== root && !f.startsWith(root + sep)) { res.writeHead(403); res.end(); return; }
     try { let st = statSync(f); if (st.isDirectory()) { f = join(f, 'index.html'); st = statSync(f); }
       res.writeHead(200, { 'Content-Type': TYPE[f.split('.').pop()] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-store' }); createReadStream(f).on('error', () => res.destroy()).pipe(res);
     } catch { res.writeHead(404); res.end(); }
@@ -87,10 +87,12 @@ const myTurn = () => {
 }
 await serveSelf();
 /* CHROME=<path> names another browser. Without Playwright's own build the Chrome of this computer is taken, with a fresh profile of its own like the other */
-const BIN = process.env.CHROME || [`${homedir()}/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((f) => existsSync(f));
+const BIN = process.env.CHROME || [`${homedir()}/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ...['ProgramFiles', 'ProgramFiles(x86)', 'LOCALAPPDATA'].filter((k) => process.env[k]).map((k) => join(process.env[k], 'Google', 'Chrome', 'Application', 'chrome.exe'))].find((f) => existsSync(f));
+if (!BIN) { console.error('no Chrome found: name one with CHROME=<path>'); process.exit(2); }
 const profile = join(tmpdir(), 'lh3-chrome-' + process.pid);
 const args = ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--mute-audio'];
-if (!plan.softwareGL) args.push('--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-gpu-rasterization');
+if (!plan.softwareGL) args.push(...(process.platform === 'darwin' ? ['--use-angle=metal'] : []), '--enable-gpu', '--ignore-gpu-blocklist', '--enable-gpu-rasterization');
 const chrome = spawn(BIN, args, { stdio: ['ignore', 'ignore', 'pipe'] });
 const kill = () => { try { chrome.kill('SIGKILL'); } catch {} try { rmSync(profile, { recursive: true, force: true }); } catch {} };
 /* stopped from outside, or its reader gone: never leave a browser behind, it holds gigabytes of the card's memory */
