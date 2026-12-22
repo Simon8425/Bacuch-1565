@@ -12,7 +12,7 @@
 (() => {
   'use strict';
   const SK = window.SK;
-  const GRID = 4, BIG = 512, SMALL = 512, CELL = 24, MAX = 88, STEM = 1.7;      /* pixels a picture; metres a square of trees; kinds at most; longest way from a card's stem to its corner */
+  const GRID = 4, BIG = 512, SMALL = 256, CELL = 24, MAX = 88, STEM = 1.7;      /* pixels a picture; metres a square of trees; kinds at most; longest way from a card's stem to its corner */
   SK.treeFace = 0.35;
   const DISTANT = 320;      /* metres past which the pictures do without depth */
 
@@ -106,6 +106,8 @@ uniform vec3 uSunAt;
 flat out float vLeaf; flat out vec2 vFade; flat out float vOwn;
 #ifdef WOOD
 flat out vec4 vRind;      /* what this one stem has of its own: how light, how warm, how much grows on it, and how old it is */
+out vec3 vRoot2;          /* the bark as it runs along the root, and how much of it (25c-feet): in wood the numbers of a leaf's card stand for that */
+out float vAbove;         /* metres over the ground right there, not over the middle of the foot */
 #endif
 #ifdef PELT
 uniform float uShell; out vec3 vRoot;
@@ -141,14 +143,20 @@ void main(){
   at_.xz += off_.xz * (1.0 / stout_ - 1.0);      /* a broad crown has more leaves side by side, not broader ones */
   vec3 world = turn(at_ * iA.w * vec3(stout_, 1.0, stout_)) + iA.xyz; float ph_ = fract(iC.w); world.y += dot(lie_(floor(iC.w)), world.xz - iA.xz); world.xz += lean_(floor(iC.w), world.y - iA.y);
 #ifdef WOOD
-  if ((aBits >> 8u & 3u) == 2u && uStill < 0.5 && g_inMap(world.xz) > 0.5) { vec2 gs; float lie = float(aBits >> 10u) / 63.0; world.y += clamp(g_height(world.xz, gs) - iA.y - 0.02, -1.6, 1.6) * lie; }
+  /* the earth is heaped against a root (21a, the banks): the root itself lies on the ground as it was before that, so the heap covers its flanks instead of lifting it out. Its slope goes with the land too */
+  vAbove = 9.0; vec2 tilt_ = vec2(0.0);
+  if (uStill < 0.5 && ((aBits >> 8u & 3u) == 2u || world.y - iA.y < 1.4) && g_inMap(world.xz) > 0.5) { vec2 gs; float land_ = g_height(world.xz, gs), lie = (aBits >> 8u & 3u) == 2u ? float(aBits >> 10u) / 63.0 : 0.0; world.y += clamp(land_ - g_bank(world.xz) - iA.y - 0.02, -1.6, 1.6) * lie; vAbove = world.y - land_; tilt_ = gs * lie; }
 #endif
   vLeaf = leaf ? float(1u + (aBits >> 9u & 1u)) : 0.0;      /* 1 a twig, 2 a whole bough */
   float own = float(aBits >> 10u) / 63.0;
   vMoved = vec2(0.0);
   if (uStill < 0.5) { vec3 rest = world; float w = float(aBits & 255u) / 255.0, f = leaf ? 1.0 : 0.0; world = tr_sway(rest, iA.xyz, w, ph_, f, own, uTime); if (uStep > 0.0) sk_moved(world, tr_sway(rest, iA.xyz, w, ph_, f, own, uTime - uStep)); }
   vPos = world; vFoot = world.y - iA.y;
-  vNormal = turn(aNormal.xyz); if (butt_ > 0.0) vNormal = normalize(vNormal + vec3(0.0, 0.8 * butt_, 0.0)); vPull = aNormal.w;
+  vNormal = turn(aNormal.xyz);
+#ifdef WOOD
+  vNormal.xz -= tilt_ * vNormal.y;
+#endif
+  if (butt_ > 0.0) vNormal = normalize(vNormal + vec3(0.0, 0.8 * butt_, 0.0)); vPull = aNormal.w;
   /* how much of the sun comes through the crown to this twig: the share of sky it sees, more on the side
      where the sky is open. One dot product in place of a walk through the shadow map */
   vSun = leaf ? clamp(aStem.w + aNormal.w * dot(vNormal, uSunAt), 0.0, 1.0) : 1.0;
@@ -184,7 +192,7 @@ void main(){
 #endif
   vFade = iB.zw; vOwn = fract(own * 7.31 + ph_);
 #ifdef WOOD
-  vRind = vec4(fract(ph_ * vec3(17.31, 43.17, 91.73)), smoothstep(0.75, 1.30, stout_));
+  vRoot2 = vec3(aStem.xy, aFace.x); vRind = vec4(fract(ph_ * vec3(17.31, 43.17, 91.73)), smoothstep(0.75, 1.30, stout_));
 #endif
 #ifdef PELT
   vRoot = world; vPos = world = world + (normalize(vNormal) * uShell + vec3(0.0, -0.3, 0.0) * uShell * uShell) * 0.03; if (vFoot > 3.6 || distance(world, uCamPos) > 12.0) { gl_Position = vec4(0.0, 0.0, -3.0, 1.0); return; }
@@ -278,7 +286,7 @@ uniform float uBarkLayer, uRelief; uniform vec3 uBarkTint; uniform vec3 uSunAt;
 /*SCANS*/
       /* uRelief: deep furrows or a beech's skin */
 ${SK.GLSL_MOVED_FS}
-in vec3 vPos; in vec2 vUv; in vec3 vNormal; in vec3 vColor; in float vAo; in float vFoot; flat in vec4 vRind;
+in vec3 vPos; in vec2 vUv; in vec3 vNormal; in vec3 vColor; in float vAo; in float vFoot; flat in vec4 vRind; in vec3 vRoot2; in float vAbove;
 ${SK.GLSL_ROOMS}
 ${SK.GLSL_SKIN}
 #define bk_h bs_h
@@ -295,13 +303,18 @@ layout(location = 0) out vec4 g0; layout(location = 1) out vec4 g1; layout(locat
 void main(){
   /* wood is not shared out between two levels: the stem is the same in both, and a stem full of holes is seen at once */
   if (uRoomN > 0 && sk_indoors(vPos)) discard;
-  vec3 Ng = normalize(vNormal), dp1 = dFdx(vPos), dp2 = dFdy(vPos); vec2 du1 = dFdx(vUv), du2 = dFdy(vUv);
+  /* WHERE WOOD MEETS EARTH there is no line: crumbs, needles and leaves have crept up it by a finger or two, more here and less there. That earth is painted on the wood, with the slope of the ground.
+     Torn out of it, as it was first, one looked under the bark into a hollow black trunk (22 December) */
+  float px0_ = length(fwidth(vPos)), creep_ = 0.0, soil_ = 0.0; if (vAbove < 0.30) { creep_ = bk_n(vPos * vec3(6.5, 3.0, 6.5) + 5.0) * 0.50 + bk_n(vPos * 23.0 + 11.0) * 0.32 + mix(0.5, bk_n(vPos * 71.0 + 3.0), 1.0 - smoothstep(0.006, 0.016, px0_)) * 0.18; float edge_ = 0.004 + 0.060 * smoothstep(0.30, 0.72, creep_); soil_ = 1.0 - smoothstep(edge_ - 0.004, edge_ + 0.010, vAbove); }
+  vec3 Ng = normalize(vNormal), dp1 = dFdx(vPos), dp2 = dFdy(vPos); vec2 bark_ = vUv, du1 = dFdx(vUv), du2 = dFdy(vUv);
+  /* down the stem the furrows turn out along the roots: between the two ways of the bark the plates of one end among the plates of the other */
+  { vec2 e1 = dFdx(vRoot2.xy), e2 = dFdy(vRoot2.xy); if (vRoot2.z > 0.02) { float w_ = vRoot2.z + (bk_n(vPos * vec3(17.0, 9.0, 17.0) + 31.0) * 0.6 + bk_n(vPos * 47.0 + 7.0) * 0.4 - 0.5) * 1.1 * min(1.0, 4.0 * min(vRoot2.z, 1.0 - vRoot2.z) + 0.05); if (w_ > 0.5) { bark_ = vRoot2.xy; du1 = e1; du2 = e2; } } }
   if (!gl_FrontFacing) Ng = -Ng;
   vec3 dp2p = cross(dp2, Ng), dp1p = cross(Ng, dp1), T = dp2p * du1.x + dp1p * du2.x, B = dp2p * du1.y + dp1p * du2.y;
   float inv = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-14));
   /* furrows one can look into: near by the eye's ray is followed down into the bark until it meets it, and from
      there another towards the sun, so one plate throws its shadow on the next */
-  vec2 uv = vUv; float near = distance(uCamPos, vPos), lit_ = 1.0, sunk = 0.0, deep = (uBarkTint.r > 3.0 ? 0.004 : uRelief > 1.0 ? 0.030 : 0.005) * (1.0 - smoothstep(7.0, 13.0, near));
+  vec2 uv = bark_; float near = distance(uCamPos, vPos), lit_ = 1.0, sunk = 0.0, deep = (uBarkTint.r > 3.0 ? 0.004 : uRelief > 1.0 ? 0.030 : 0.005) * (1.0 - smoothstep(7.0, 13.0, near));
   if (deep > 0.0008) {
     float det = dot(dp1, dp2p); if (abs(det) > 1e-12) {
       vec3 gU = T / det, gV = B / det, D = (vPos - uCamPos) / near; float dn = max(-dot(D, Ng), 0.22); vec2 go = vec2(dot(D, gU), dot(D, gV)) / dn * deep; int n = int(mix(22.0, 9.0, dn)); float st = 1.0 / float(n), at = 0.0, h0 = 1.0, h1 = textureGrad(uAlbedo, vec3(uv, uBarkLayer), du1, du2).a;
@@ -311,18 +324,18 @@ void main(){
     } }
   vec4 m = textureGrad(uSurface, vec3(uv, uBarkLayer), du1 * 0.76, du2 * 0.76); vec2 nt = (m.rg * 2.0 - 1.0) * uRelief;
   /* smooth bark seen from a few steps was one soft blur: the same skin once more, four times as fine, with its pores and hair-thin wrinkles */
-  float pores_ = uRelief <= 1.0 ? 1.0 - smoothstep(7.0, 16.0, near) : 0.0; vec3 at4_ = vec3(vUv * vec2(4.1, 3.3) + 0.13, uBarkLayer); if (pores_ > 0.0) nt += (textureGrad(uSurface, at4_, du1 * 2.6, du2 * 2.2).rg * 2.0 - 1.0) * 0.75 * pores_;
+  float pores_ = uRelief <= 1.0 ? 1.0 - smoothstep(7.0, 16.0, near) : 0.0; vec3 at4_ = vec3(bark_ * vec2(4.1, 3.3) + 0.13, uBarkLayer); if (pores_ > 0.0) nt += (textureGrad(uSurface, at4_, du1 * 2.6, du2 * 2.2).rg * 2.0 - 1.0) * 0.75 * pores_;
   vec3 N = normalize((T * nt.x + B * nt.y) * inv + Ng * sqrt(max(1.0 - dot(nt, nt), 0.1)));
     vec4 bt = textureGrad(uAlbedo, vec3(uv, uBarkLayer), du1 * 0.76, du2 * 0.76); float hollow = m.a; m.a = bt.a;
     vec3 c = uBarkTint.r > 3.0 ? bk_birch(vPos, bt, vFoot) * 0.8 : bt.rgb * uBarkTint; c *= mix(1.0, hollow, 0.8) * mix(1.0, 0.42, smoothstep(0.25, 0.9, sunk));
     /* the same bark once more, three times as coarse: far off, where its furrows are finer than a pixel, the
        great plates still stand out; close by, finer grain in what would be a smear */
-    { float px = length(fwidth(vPos)), coarse = smoothstep(0.004, 0.02, px); vec3 w = vec3(0.3, 0.6, 0.1), q = vec3(vUv * vec2(0.37, 0.29) + 0.31, uBarkLayer);
-      float mean = dot(textureLod(uAlbedo, q, 9.0).rgb, w), big = dot(texture(uAlbedo, q, -0.8).rgb, w) / max(mean, 1e-3) * mix(0.75, 1.15, texture(uSurface, q, -0.5).a); if (uBarkTint.r < 3.0) c *= mix(1.0, clamp(big, 0.35, 1.8), 0.35 + 0.4 * coarse);
+    { float px = length(fwidth(vPos)), coarse = smoothstep(0.004, 0.02, px); vec3 w = vec3(0.3, 0.6, 0.1), q = vec3(bark_ * vec2(0.37, 0.29) + 0.31, uBarkLayer); vec2 q1_ = du1 * vec2(0.37, 0.29), q2_ = du2 * vec2(0.37, 0.29);
+      float mean = dot(textureLod(uAlbedo, q, 9.0).rgb, w), big = dot(textureGrad(uAlbedo, q, q1_ * 0.574, q2_ * 0.574).rgb, w) / max(mean, 1e-3) * mix(0.75, 1.15, textureGrad(uSurface, q, q1_ * 0.707, q2_ * 0.707).a); if (uBarkTint.r < 3.0) c *= mix(1.0, clamp(big, 0.35, 1.8), 0.35 + 0.4 * coarse);
       /* bark is never soot: the darkest wet spruce still gives back some five parts in a hundred */
       if (uBarkTint.r < 3.0) c = c * 1.12 + vec3(0.021, 0.018, 0.014);
       if (pores_ > 0.0) c *= mix(1.0, clamp(pow(dot(textureGrad(uAlbedo, at4_, du1 * 2.6, du2 * 2.2).rgb, w) / max(mean, 1e-3), 1.35), 0.45, 1.6), 0.62 * pores_);
-      if (px < 0.003) c *= 0.86 + 0.28 * mix(0.5, texture(uAlbedo, vec3(uv * 3.7, uBarkLayer)).a, 1.0 - smoothstep(0.0012, 0.003, px)); }
+      if (px < 0.003) c *= 0.86 + 0.28 * mix(0.5, textureGrad(uAlbedo, vec3(uv * 3.7, uBarkLayer), du1 * 3.7, du2 * 3.7).a, 1.0 - smoothstep(0.0012, 0.003, px)); }
     c = mix(vec3(dot(c, vec3(0.3, 0.6, 0.1))), c, 0.62);
     /* broad changes up and round the trunk: paler where lichen sits, black where water runs down */
     float pale_ = step(uRelief, 1.0); bool skin_ = pale_ > 0.5 && uBarkTint.r < 3.0, drawn_ = skin_ && K_barkDrawn > 0.0; float high_ = 0.0, px_ = length(fwidth(vPos)), wild_ = bk_n(vPos * 2.7) * 0.6 + bk_n(vPos * 9.0) * 0.4;
@@ -332,7 +345,7 @@ void main(){
     c *= min(vColor, vec3(1.15)) * mix(vec3(1.10, 1.12, 1.15), vec3(1.02, 0.98, 0.93) * 0.66 * (drawn_ ? 1.0 : 0.62 + 0.76 * bk_n(vPos * vec3(2.9, 1.1, 2.9) + 23.0)), pale_);      /* a beech is grey */
     /* A beech's skin is no grey card. Crusts of pale lichen with an edge to them, as big as a hand and as a plate, darker ones between; a bloom of green on the damp side;
        fine wrinkles round the stem; long dark stains under every old branch. Each kind fades out before it is finer than a point of the screen */
-    if (drawn_) { c = mix(c, bs_skin(c, vPos, vUv, Ng, vFoot, px_, vRind, high_), K_barkDrawn); c *= mix(vec3(1.0), vec3(0.74, 0.86, 0.48), 0.62 * smoothstep(0.50, 0.64, bk_n(vPos * vec3(1.9, 0.8, 1.9) + 41.0) * 0.40 + wild_ * 0.52 - Ng.z * 0.16) * (1.0 - smoothstep(1.0, 5.0, vFoot))); }
+    if (drawn_) { c = mix(c, bs_skin(c, vPos, bark_, Ng, vFoot, px_, vRind, high_), K_barkDrawn); c *= mix(vec3(1.0), vec3(0.74, 0.86, 0.48), 0.62 * smoothstep(0.50, 0.64, bk_n(vPos * vec3(1.9, 0.8, 1.9) + 41.0) * 0.40 + wild_ * 0.52 - Ng.z * 0.16) * (1.0 - smoothstep(1.0, 5.0, vFoot))); }
     else if (skin_) { float px = length(fwidth(vPos)), w1 = bk_n(vPos * 4.1 + 13.0), w2 = bk_n(vPos * 13.0 + 3.0), w3 = bk_n(vPos * 41.0 + 29.0), fine_ = 1.0 - smoothstep(0.010, 0.030, px);
       float e1 = w1 * 0.62 + w2 * 0.28 + mix(0.5, w3, fine_) * 0.20, soft_ = 0.025 + px * 1.5, crust = smoothstep(0.60 - soft_, 0.60 + soft_, e1), grey_ = smoothstep(0.44 + soft_, 0.44 - soft_, e1);
       c *= 1.0 - 0.34 * grey_; c = mix(c, vec3(0.172, 0.170, 0.148) * (0.82 + 0.36 * w2), crust * 0.62);
@@ -357,10 +370,18 @@ void main(){
       /* and up the side the sun never sees, on one tree to the knee and on another higher than a man: a torn coat with bark showing through, thick below and running out into crumbs */
       if (K_barkMoss > 0.0 && vFoot < 3.6 && uBarkTint.r < 3.0) { float tall_ = 0.35 + 2.9 * vRind.z * vRind.z, crumb_ = bk_n(vPos * 23.0 + 3.0), m_ = patchy * 0.95 + crumb_ * 0.20 - Ng.z * 0.42 + (1.0 - m.a) * 0.10 * (1.0 - pale_) - vFoot / tall_ * 0.46 - 0.06 * pale_, s_ = 0.035 + px_ * 1.5, on2_ = K_barkMoss * smoothstep(0.70 - s_, 0.70 + s_, m_);
         c = mix(c, mix(vec3(0.020, 0.029, 0.009), vec3(0.056, 0.070, 0.022), clamp(crumb_ * 0.7 + bk_n(vPos * 71.0) * 0.6 - 0.15, 0.0, 1.0)), min(on2_, 1.0) * 0.90); high_ += 0.006 * on2_ * (0.5 + crumb_); lit_ = mix(lit_, 1.0, min(on2_, 1.0)); }
-      if (vFoot < 1.5) { float whose_ = bk_n(vPos * vec3(0.17, 0.0, 0.17) + 71.0), on_ = smoothstep(0.58, 0.72, (bk_n(vPos * 55.0) - 0.5) * 0.22 + patchy * 0.55 + (1.0 - vAo) * 0.75 + max(Ng.y, 0.0) * 0.60 - Ng.z * 0.20 - vFoot * 0.62 + 0.34 * smoothstep(0.35, 0.7, whose_) - 0.04); c = mix(c, mix(vec3(0.018, 0.024, 0.008), vec3(0.046, 0.054, 0.019), clamp(bk_n(vPos * 31.0) * 0.5 + bk_n(vPos * 95.0) * 0.75 - 0.12, 0.0, 1.0)) , on_ * 0.92); lit_ = mix(lit_, 1.0, on_); }
+      /* and on the backs of the roots: a coat that is thick and dark in the hollows, thins out over the ridges into single cushions and crumbs, brown where it dried, with bare bark between; never one skin of paint from the trunk to the tip */
+      if (vFoot < 1.5) { float whose_ = bk_n(vPos * vec3(0.17, 0.0, 0.17) + 71.0), far0_ = 1.0 - smoothstep(0.004, 0.012, px_), tuft_ = bk_n(vPos * 26.0 + 9.0), hair_ = mix(0.5, bk_n(vPos * 88.0), far0_), a_ = bk_n(vPos * vec3(4.6, 3.6, 4.6) + 51.0),
+          m_ = (tuft_ - 0.5) * 0.34 + (hair_ - 0.5) * 0.20 * far0_ + patchy * 0.62 + (a_ - 0.5) * 0.50 + (1.0 - vAo) * 0.42 + max(Ng.y, 0.0) * 0.30 - Ng.z * 0.20 - max(vFoot - 0.12, 0.0) * 0.70 + 0.30 * smoothstep(0.35, 0.7, whose_) + (0.55 - m.a) * 0.24, s_ = 0.030 + px_ * 2.0, on_ = smoothstep(0.80 - s_, 0.80 + s_, m_), deep_ = smoothstep(0.80, 1.06, m_);
+        vec3 coat_ = mix(vec3(0.016, 0.022, 0.008), vec3(0.043, 0.049, 0.017), clamp(tuft_ * 0.65 + hair_ * 0.75 - 0.22, 0.0, 1.0)); coat_ = mix(coat_, vec3(0.050, 0.041, 0.020) * (0.55 + 0.7 * hair_), 0.60 * smoothstep(0.52, 0.72, bk_n(vPos * 8.3 + 77.0)) * (1.0 - 0.6 * deep_)); coat_ *= mix(0.72, 1.05, a_);
+        /* its rim lies in its own small shade on the bark, and it stands up over it by a few millimetres */
+        c *= 1.0 - 0.30 * smoothstep(0.80 - s_ - 0.10, 0.80 - s_, m_) * (1.0 - on_); c = mix(c, coat_, on_ * mix(0.80, 0.95, deep_)); high_ += on_ * far0_ * (0.004 + 0.006 * tuft_ + 0.0035 * hair_); lit_ = mix(lit_, 1.0, on_ * 0.8); }
     }
-  if (px_ < 0.04) N = normalize(mix(N, bs_bump(N, dp1, dp2, high_), 1.0 - smoothstep(0.02, 0.04, px_)));
-  g0 = vec4(sqrt(c), max((0.35 + 0.65 * vAo) * mix(0.62, 1.0, smoothstep(0.0, 0.35, vFoot)) * mix(0.45, 1.0, m.a) * (1.0 - 0.5 * sunk), 0.006)); g1 = vec4(tr_fold(N), lit_, 0.0);
+  /* earth on the lowest hand's breadth: splashed up by the rain and trodden in, first in the furrows, last on the plates; and right down there it is always damp */
+  if (vAbove < 0.30 && uBarkTint.r < 9.0) { float up_ = max(vAbove, 0.0) / (0.05 + 0.20 * smoothstep(0.25, 0.75, creep_)), k_ = clamp((1.0 - up_) * 1.9 - m.a * 0.75 + (creep_ - 0.5) * 0.8, 0.0, 1.0) * smoothstep(0.30, 0.12, vAbove); vec3 e_ = sk_mould(uAlbedo, vPos, Ng, dp1, dp2); k_ = max(k_, soil_);
+    c = mix(c, e_, max(k_ * 0.86, soil_)); high_ *= 1.0 - 0.7 * k_; lit_ = mix(lit_, 1.0, k_); c *= mix(0.72, 1.0, smoothstep(0.0, 0.07, vAbove)); }
+  if (px_ < 0.04) N = normalize(mix(N, bs_bump(N, dp1, dp2, high_), 1.0 - smoothstep(0.02, 0.04, px_))); N = normalize(mix(N, vec3(0.0, 1.0, 0.0), 0.65 * soil_));
+  g0 = vec4(sqrt(c), max((0.35 + 0.65 * vAo) * mix(0.62, 1.0, smoothstep(0.0, 0.35, vFoot)) * mix(0.62, 1.0, smoothstep(-0.01, 0.12, vAbove)) * mix(0.45, 1.0, m.a) * (1.0 - 0.5 * sunk), 0.006)); g1 = vec4(tr_fold(N), lit_, 0.0);
   g2 = vec4((sign(vMoved) * sqrt(min(abs(vMoved) / 6.0, 1.0)) * 22.0 + 22.0) / 255.0, 0.0, 1.0);
 }`;
   /* the moss round a stem's foot, as stems (see SK.GLSL_PELT) */
@@ -667,6 +688,7 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
     /* a tree that died standing is the wood of a living one and not one leaf: the same mesh, its leaves left out. Their names begin as that of the dead spruce does, so nobody counts on a crown there (25-forest, 06b) */
     for (const [of, name] of [['beech_x', 'snag_b'], ['oak_w', 'snag_o']]) { const t = meta.trees.find((q) => q.name === of); if (t) meta.trees.push(Object.assign({}, t, { name, levels: t.levels.map((l) => Object.assign({}, l, { i: [l.i[0], l.woodTris * 12] })) })); }
     const byName = {}; meta.trees.forEach((t, i) => { byName[t.name] = i; t.kind_ = kindOf(t); for (const l of t.levels) { l.vertices = part(l.v); l.indices = part(l.i); } });
+    if (SK.treeFeetBegin) SK.treeFeetBegin(meta.trees);
     return { trees: meta.trees, textures, byName, kinds };
   };
 
@@ -695,6 +717,8 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
     };
     const texC = array('c', true, 1024), texS = array('s', false, 1024);
 
+    /* the feet of those kinds that grow here (25c-feet) */
+    { const grown = new Set(trees.map((t) => t.v)); T.forEach((t, i) => { if (grown.has(i) && SK.treeFeet) SK.treeFeet(t); }); }
     const instances = gl.createBuffer();
     const hook = () => { for (let c = 0; c < 3; c++) { gl.enableVertexAttribArray(5 + c); gl.vertexAttribDivisor(5 + c, 1); } };
     for (const t of T) {
@@ -705,13 +729,16 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
         const n = X.length, at = (a, k) => a.slice().sort((p, q) => p - q)[Math.min(n - 1, Math.floor(n * k))]; if (n > 20) { const cx = X.reduce((a, b) => a + b, 0) / n, cz = Z.reduce((a, b) => a + b, 0) / n, lo = at(Y, 0.03), hi = at(Y, 0.97); t.eggAt = [cx, (lo + hi) / 2, cz, paint / n * 0.0380 * SK.mix(1.04, 0.71, SK.smooth(2.2, 5.5, t.height)) * (FIT.find((f) => f[0].test(t.name)) || FIT[FIT.length - 1])[1]]; t.egg = [Math.max(0.2, at(X.map((x, i) => Math.hypot(x - cx, Z[i] - cz)), 0.93)), Math.max(0.2, (hi - lo) / 2 * 1.05), needled(t), needled(t) ? 7.0 : SK.mix(2.6, 7.5, SK.smooth(1.5, 12, t.height))]; } else { t.egg = [1, 1, 0, 3]; t.eggAt = [0, 1, 0, 0.05]; } }
       t.profile = SK.leafProfile(t); if (SK.crownBricks.wanted) SK.crownBricks.add(T.indexOf(t), t, t.levels[0]); const { cut, far } = lib.textures[t.species]; t.cuts = new Float32Array([...cut, ...far]);
       for (const l of t.levels) {
-        l.vao = gl.createVertexArray(); gl.bindVertexArray(l.vao); SK.glx.buffer(gl, l.vertices);
+        l.vao = gl.createVertexArray(); gl.bindVertexArray(l.vao); const F = l.feet, vb_ = F ? SK.footBuffer(gl, gl.ARRAY_BUFFER, [l.vertices, F.bytes]) : SK.glx.buffer(gl, l.vertices);
         const at = (i, n, type, norm, off) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, type, norm, 28, off); };
         at(0, 3, gl.SHORT, false, 0); gl.enableVertexAttribArray(1); gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_SHORT, 28, 6);
         at(2, 4, gl.BYTE, true, 8); at(3, 4, gl.UNSIGNED_BYTE, true, 12); at(4, 2, gl.HALF_FLOAT, false, 16); at(8, 4, gl.BYTE, true, 20); at(9, 4, gl.BYTE, true, 24);
-        const few = l.vertices.byteLength / 28 <= 65535; l.type = few ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT; l.wide = few ? 2 : 4;
-        SK.glx.buffer(gl, few ? Uint16Array.from(new Uint32Array(l.indices.slice().buffer)) : l.indices, gl.STATIC_DRAW, gl.ELEMENT_ARRAY_BUFFER); hook(); gl.bindVertexArray(null);
-        l.count = l.indices.byteLength / 4; l.wood = l.woodTris * 3; l.vertices = l.indices = null;
+        /* two bytes a corner where they can tell them all apart, the new foot's among them */
+        const few = l.vertices.byteLength / 28 + (F ? F.bytes.byteLength / 28 : 0) <= 65535, slim_ = (r) => few ? Uint16Array.from(r instanceof Uint32Array ? r : new Uint32Array(r.slice().buffer)) : r; l.type = few ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT; l.wide = few ? 2 : 4;
+        const leaves_ = l.indices.subarray(l.woodTris * 12), ix_ = F ? SK.footBuffer(gl, gl.ELEMENT_ARRAY_BUFFER, [slim_(F.ix), slim_(leaves_)]) : SK.glx.buffer(gl, slim_(l.indices), gl.STATIC_DRAW, gl.ELEMENT_ARRAY_BUFFER); hook(); gl.bindVertexArray(null);
+        /* the same points for the wood alone: what in a leaf is its card, in a root is the way its bark runs (25c-feet) */
+        l.woodVao = gl.createVertexArray(); gl.bindVertexArray(l.woodVao); gl.bindBuffer(gl.ARRAY_BUFFER, vb_); at(0, 3, gl.SHORT, false, 0); gl.enableVertexAttribArray(1); gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_SHORT, 28, 6); at(2, 4, gl.BYTE, true, 8); at(3, 4, gl.UNSIGNED_BYTE, true, 12); at(4, 2, gl.HALF_FLOAT, false, 16); at(8, 2, gl.HALF_FLOAT, false, 20); at(9, 4, gl.BYTE, true, 24); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ix_); hook(); gl.bindVertexArray(null);
+        l.wood = F ? F.ix.length : l.woodTris * 3; l.count = l.wood + leaves_.byteLength / 4; if (F && l.steps) l.steps = F.steps; l.vertices = l.indices = l.feet = null;
       }
     }
     const corners = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
@@ -720,10 +747,17 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
 
     const TOWARD = [0, 0, 0, 1];
     const setTree = (p, t, grow) => p.set('uGrow', grow || 1).set('uFace', needled(t) ? 0.12 + ((grow || 1) - 1) * 0.3 : SK.treeFace + ((grow || 1) - 1) * 0.75).set('uScale', t.scale).set('uTwigLayer', t.species).set('uBoughLayer', t.species).set('uCut[0]', t.cuts).set('uCut', t.cuts).set('uNeedle', needled(t)).set('uCrown', [t.crown[0], t.crown[1], t.crown[2], Math.max(t.radius * 0.92, 0.3)]).set('uEgg', t.egg).set('uEggAt', t.eggAt.slice(0, 3)).set('uBricks', SK.crownBricks.UNIT).set('uBrickOn', t.brick ? SK.crownBricks.on : 0).set('uBrickLo', t.brickLo || [0, 0, 0, 0]).set('uBrickSize', t.brickSize || [0, 0, 0]).set('uCrownUp', needled(t) || t.height < 4 ? 0 : (t.height - t.crown[1]) * 1.08);
-    const setBark = (p, t) => p.set('uScale', t.scale).set('uBarkLayer', SK.scans.at[BARKS[t.kind_][0]].layer).set('uBarkTint', BARKS[t.kind_][1]).set('uRelief', t.kind_ === 'smooth' ? 0.7 : 1.35).set('uButt', t.height > 5 && t.trunk < 0.24 ? [t.trunk < 0.17 ? 1.0 : 0.5, 0.16 + t.trunk * 0.9] : [0, 1]);
+    const setBark = (p, t) => p.set('uScale', t.scale).set('uBarkLayer', SK.scans.at[BARKS[t.kind_][0]].layer).set('uBarkTint', BARKS[t.kind_][1]).set('uRelief', t.kind_ === 'smooth' ? 0.7 : 1.35).set('uButt', !t.footed && t.height > 5 && t.trunk < 0.24 ? [t.trunk < 0.17 ? 1.0 : 0.5, 0.16 + t.trunk * 0.9] : [0, 1]);
 
     /* ---------- take the pictures ---------- */
-    const groups = [{ tile: BIG, who: [] }, { tile: SMALL, who: [] }]; T.forEach((t, i) => { t.group = t.height > 9 ? 0 : 1; t.layer = groups[t.group].who.push(i) - 1; });
+    /* what the card has packed is laid where it belongs some kinds later: by then it is done and the page need not wait for it. All of them kept until the end were a gigabyte and more of main memory at the
+       very moment there was least of it */
+    let sheet_ = null; const fetch_ = (w) => {
+      const long_ = w.parts.reduce((n, p) => n + p[1] * p[1], 0); if (!sheet_ || sheet_.length < long_) sheet_ = new Uint8Array(long_);      /* one sheet for all of them: a new one each time was 1.2 GB that nobody swept up */
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, w.box); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, sheet_, 0, long_); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.deleteBuffer(w.box);
+      unit(15, gl.TEXTURE_2D_ARRAY, w.to); for (const [k, q, from] of w.parts) gl.compressedTexSubImage3D(gl.TEXTURE_2D_ARRAY, k, 0, 0, w.layer, q, q, 1, FMT, sheet_.subarray(from, from + q * q)); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+    };
+    const groups = [{ tile: BIG, who: [] }, { tile: SMALL, who: [] }]; T.forEach((t, i) => { t.group = t.height > 5 ? 0 : 1; /* a bush under five metres is a mesh to 34 m, and beyond that at most 130 points high: 256 hold it twice over */ t.layer = groups[t.group].who.push(i) - 1; });
     const balls = new Float32Array(MAX * 4), wides = new Float32Array(MAX * 4), eggs = new Float32Array(MAX * 4), eggsAt = new Float32Array(MAX * 4), brickLos = new Float32Array(MAX * 4), brickSizes = new Float32Array(MAX * 4), waiting_ = []; let FMT = 0;
     {
       const s3 = gl.getExtension('WEBGL_compressed_texture_s3tc'), OVER = 2, top = BIG * GRID, take = P(VS, FS_TAKE, 'trees-take'), halve = P(plain, FS_HALVE, 'trees-halve'), slope = P(plain, FS_SLOPE, 'trees-slope'), pack = s3 && P(plain, FS_PACK, 'trees-pack');
@@ -761,6 +795,7 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
             gl.bindBuffer(gl.PIXEL_PACK_BUFFER, box_); gl.readPixels(0, 0, q / 4, q / 4, gl.RGBA_INTEGER, gl.UNSIGNED_INT, at_); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); parts_.push([k, q, at_]); at_ += q * q;
           }
           for (let i = 12; i < 15; i++) unit(i, gl.TEXTURE_2D, null);
+          gl.flush(); if (waiting_.length > 5) fetch_(waiting_.shift());
         });
         unit(15, gl.TEXTURE_2D_ARRAY, g.S); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); if (SK.pack.can(gl)) g.S = SK.pack.whole(gl, g.S, { size: half, layers, levels: levels - 1, wrap: gl.CLAMP_TO_EDGE });
         gl.bindFramebuffer(gl.FRAMEBUFFER, null); for (const f of [midF, out, blocksF]) if (f) gl.deleteFramebuffer(f); for (const m of [...mids, blocks]) if (m) gl.deleteTexture(m);
@@ -768,10 +803,7 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
       gl.deleteFramebuffer(fineF); gl.deleteRenderbuffer(z); for (const t of fine) gl.deleteTexture(t); gl.bindVertexArray(null);
     }
 
-    /* what the card has packed is laid where it belongs once everything else is built; by then it is long done */
-    SK.fetchPictures = () => { const long_ = (w) => w.parts.reduce((n, p) => n + p[1] * p[1], 0); let all = new Uint8Array(waiting_.reduce((n, w) => Math.max(n, long_(w)), 0));      /* one sheet for all of them: a new one each time was 1.2 GB that nobody swept up */
-      for (const w of waiting_.splice(0)) { gl.bindBuffer(gl.PIXEL_PACK_BUFFER, w.box); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, all, 0, long_(w)); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.deleteBuffer(w.box);
-      unit(15, gl.TEXTURE_2D_ARRAY, w.to); for (const [k, q, from] of w.parts) gl.compressedTexSubImage3D(gl.TEXTURE_2D_ARRAY, k, 0, 0, w.layer, q, q, 1, FMT, all.subarray(from, from + q * q)); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); } };
+    SK.fetchPictures = () => { while (waiting_.length) fetch_(waiting_.shift()); sheet_ = null; };
     /* ---------- squares of trees ---------- */
     /* All trees lie in one table, square by square and in each the tall before the small, twelve numbers a
        tree as the graphics card reads them. A frame only copies rows; nothing is made anew */
@@ -814,7 +846,7 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
         const b = order[i], n = count[b]; if (!n) continue; const t = T[b % V], [lv, share_, grow_] = STEPS[Math.floor(b / V)], nd = needled(t), share = nd ? Math.pow(share_, 0.6) : share_, grow = nd ? 1 + (grow_ - 1) * 0.5 : grow_, l = t.levels[lv], some = Math.floor((l.count - l.wood) / 6 * share) * 6;
         const first = part === 'leaves' ? l.wood : 0, many = part === 'leaves' ? some : part === 'bark' ? woodTo(l, near_[b]) : part === 'pelt' ? (near_[b] < 8 && t.name[0] !== 'b' ? woodTo(l, 45) : 0) : 0; if (!many) continue;
         if (part !== 'leaves') setBark(p, t).set('uGrow', 1); else setTree(p, t, grow).set('uThin', lv ? 0.05 : 0);
-        gl.bindVertexArray(l.vao); from_(start[b]); gl.drawElementsInstanced(gl.TRIANGLES, many, l.type, first * l.wide, n); tally += many / 3 * n; drawn++;
+        gl.bindVertexArray(part === 'bark' || part === 'pelt' ? l.woodVao : l.vao); from_(start[b]); gl.drawElementsInstanced(gl.TRIANGLES, many, l.type, first * l.wide, n); tally += many / 3 * n; drawn++;
         since += many / 3 * n; if (since > 4e5) { yield since / 4e5; since = 0; p.use(); }
       }
     };

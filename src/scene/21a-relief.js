@@ -79,39 +79,30 @@ void main(){
       h = mix(h, (p - 0.5) * 0.07 * mix(0.45, 1.25, smoothstep(0.2, 0.8, n_ * 0.6 + g_noise(xz * 0.9 + 335.0) * 0.4)) * in_ + clod * 1.35 * (0.5 + 0.9 * n_) * mix(0.6, 1.0, in_), tl); groove = max(groove * (1.0 - tl), (1.0 - p) * tl * in_); printed *= 1.0 - tl; } }
   o = vec4(h, groove, printed, 1.0);
 }`, 'relief-window');
-    /* roots: where a trunk enters the ground the soil is heaved, and five to nine roots run out of
-       the mound, winding, forking and sinking away. Added to the relief tree by tree, so they are
-       real ridges: lit, shaded, walked over. The third number goes below nought where there is one */
-    const roots = new SK.Program(gl, `
-layout(location = 0) in vec4 aTree;      /* x, z, trunk, dice */
-uniform vec2 uCorner;
-out vec4 vTree; out vec2 vAt; out float vR;
+    /* THE BANKS. Rain, wind and feet heap earth and leaves against whatever lies on the ground: about the foot of a stem and along its roots the floor rises by up to a hand's breadth, uneven, and runs
+       out over an arm's length. The lines are those of the roots one sees (25c-feet, t.roots). There were ridges here before, five to nine to a tree, thrown by dice and painted with bark: a second set
+       of roots that no tree owned, lying across the true ones and striped wherever their flanks were steep. The first number is the height; the third goes below nought with how near the wood is */
+    const banks = new SK.Program(gl, `
+layout(location = 0) in vec4 aA;      /* from (x, z) to (x, z) */
+layout(location = 1) in vec4 aB;      /* the root's radius at either end, how much is heaped there */
+uniform vec2 uCorner; flat out vec4 vA, vB; out vec2 vAt;
 void main(){
-  float R = clamp(aTree.z * 12.0, 1.1, 4.6); vTree = aTree; vR = R;
-  vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0; vAt = q * R;
-  gl_Position = vec4(((aTree.xy + vAt - uCorner) / ${SPAN.toFixed(1)}) * 2.0 - 1.0, 0.0, 1.0);
+  float R = max(aB.x, aB.y), reach = R * 2.3 + 0.22; vec2 l = aA.zw - aA.xy; float n = length(l); l = n > 1e-3 ? l / n : vec2(1.0, 0.0);
+  vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0; vAt = (aA.xy + aA.zw) * 0.5 + l * q.x * (n * 0.5 + reach) + vec2(-l.y, l.x) * q.y * reach; vA = aA; vB = aB;
+  gl_Position = vec4(((vAt - uCorner) / ${SPAN.toFixed(1)}) * 2.0 - 1.0, 0.0, 1.0);
 }`, `
-in vec4 vTree; in vec2 vAt; in float vR; out vec4 o;
-float h1(float n){ return fract(sin(n * 127.1 + vTree.w * 311.7) * 43758.5453); }
+#define G_BASE
+uniform vec3 uWind;      /* the ground's own functions name it */
+${G.GLSL}
+flat in vec4 vA, vB; in vec2 vAt; out vec4 o;
 void main(){
-  float d = length(vAt), r0 = vTree.z; if (d > vR) discard;
-  float t = clamp((d - r0 * 0.7) / (vR - r0 * 0.7), 0.0, 1.0), a = atan(vAt.y, vAt.x) / 6.28319 + 0.5;
-  float n = 5.0 + floor(h1(1.0) * 4.0), ridge = 0.0;
-  for (int i = 0; i < 9; i++) {
-    float f = float(i); if (f >= n) break;
-    float own = h1(f + 3.0), far = 0.4 + 0.6 * h1(f + 13.0); if (t > far) continue;
-    float s = t / far, way = (f + 0.5 + (own - 0.5) * 0.7) / n + (sin(d * (2.4 + own * 2.0) + own * 40.0) * 0.016 + (h1(f + 23.0) - 0.5) * 0.09) * smoothstep(0.0, 0.5, s) + sin(d * 8.0 + own * 9.0) * 0.004;
-    for (int b = 0; b < 2; b++) {
-      float split = float(b) * max(0.0, s - 0.3 - 0.3 * own) * 0.11 * (own > 0.5 ? 1.0 : -1.0); if (b == 1 && split == 0.0) break;
-      float off = abs(fract(a - way - split + 0.5) - 0.5) * 6.28319 * d, wide = mix(0.1, 0.05, s) * clamp(r0 / 0.28, 0.65, 1.6);
-      /* now above the leaves, now under them */
-      float up = (1.0 - s * s) * mix(1.0, 0.45 + 0.75 * sin(d * 3.1 + own * 17.0), smoothstep(0.1, 0.5, s));
-      ridge = max(ridge, exp(-off * off / (wide * wide)) * max(up, 0.0));
-    }
-  }
-  float tall = clamp(r0 * 0.34, 0.045, 0.13), mound = clamp(r0 * 0.3, 0.02, 0.11) * exp(-t * t * 9.0) * (1.0 - t);
-  o = vec4(mound + ridge * tall * mix(1.25, 0.6, t), 0.0, -clamp(ridge * 1.15, 0.0, 1.0), 0.0);
-}`, 'relief-roots');
+  vec2 l = vA.zw - vA.xy; float t = clamp(dot(vAt - vA.xy, l) / max(dot(l, l), 1e-6), 0.0, 1.0), R = mix(vB.x, vB.y, t), d = distance(vAt, vA.xy + l * t) - R;
+  float n1 = g_noise(vAt * 2.1 + 201.0), n2 = g_noise(vAt * 7.3 + 205.0), n3 = g_noise(vAt * 19.0 + 209.0), out_ = (0.05 + 1.1 * R) * (0.55 + 0.9 * n1) + 0.03;
+  float k = 1.0 - smoothstep(-0.25 * R - 0.01, out_, d + (n2 - 0.5) * 0.09 + (n3 - 0.5) * 0.035); k *= mix(vB.z, vB.w, t) * mix(1.0, 0.70 + 0.6 * n2, smoothstep(-0.02, 0.05, d)); k = clamp(k, 0.0, 1.0);
+  /* nothing is heaped where feet and wheels go, nor in the stream, nor in the yards */
+  { vec4 A = g_A(vAt); k *= smoothstep(-0.05, 0.45, A.r * 6.0 - max(A.g * 4.0, 0.2) + (n2 - 0.5) * 0.3) * smoothstep(0.05, 0.40, A.a * 4.0 - 1.0) * (1.0 - smoothstep(0.35, 0.70, g_B(vAt).a)); }
+  o = vec4(k * ${SK.BANK.toFixed(4)}, 0.0, -k, 0.0);
+}`, 'relief-banks');
     /* What stands on the ground hides a part of the sky from the ground about it, and that shade goes with the thing whether the eye sees it or not. The picture alone could not give it: where a
        log lay half behind ferns, or the wood was dim already, nothing at all was darker at its foot, and it looked pasted in. So every stem, log, stump, stone, post and cart is drawn here from
        above, with the true share of the sky it takes (the sky weighted by how steep it falls). A round log of radius R whose middle hangs c over the ground takes, at a distance d, half the difference of
@@ -137,15 +128,16 @@ void main(){
     const footVao = gl.createVertexArray(), footBuffer = gl.createBuffer(); gl.bindVertexArray(footVao); gl.bindBuffer(gl.ARRAY_BUFFER, footBuffer); for (let a = 0; a < 2; a++) { gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 4, gl.FLOAT, false, 32, a * 16); gl.vertexAttribDivisor(a, 1); } gl.bindVertexArray(null);
     let footed = null;
     /* all of them once, in squares of sixteen metres */
-    const gather = () => {
-      if (!SK.trees || !SK.DEADWOOD || !SK.ROCKS || !SK.ROCKS.feet || !SK.models.list.length || !SK.models.list[0].c) return null; const all = new Map(), H = SK.land.height, T = SK.trees.lib.trees;
+    /* and what earth heaps against: every stone and log that lies on the ground by itself, in the same squares */
+    let heaps = null; const gather = () => {
+      if (!SK.trees || !SK.DEADWOOD || !SK.ROCKS || !SK.ROCKS.feet || !SK.models.list.length || !SK.models.list[0].c) return null; heaps = new Map(); const heap = (x0, z0, x1, z1, R, a, b) => { const k = Math.floor((x0 + x1) / 32) * 4096 + Math.floor((z0 + z1) / 32); let v = heaps.get(k); if (!v) heaps.set(k, (v = [])); v.push(x0, z0, x1, z1, R, R, a, b); }; const all = new Map(), H = SK.land.height, T = SK.trees.lib.trees;
       const put = (x0, z0, x1, z1, R, a, b) => { const k = Math.floor((x0 + x1) / 32) * 4096 + Math.floor((z0 + z1) / 32); let v = all.get(k); if (!v) all.set(k, (v = [])); v.push(x0, z0, x1, z1, R, a, b, 0); };
       const stand = (x, z, R, h) => put(x, z, x, z, R, h, -1);
       for (const t of SK.trees.list) { const K = T[t.v], R = K.trunk * t.s * (t.g || 1); if (R > 0.035 && !/^(windfall|leaner)/.test(K.name)) stand(t.x, t.z, R * 1.15, K.height * t.s); if (/^(hazel|thorn|windfall|spruce_c|rowan|apple)/.test(K.name)) put(t.x, t.z, t.x, t.z, K.radius * t.s * 0.95, /^(rowan|apple|spruce)/.test(K.name) ? 0.24 : 0.42, -2); }
-      for (const t of SK.DEADWOOD.list) { if (!t.L) { stand(t.x, t.z, t.R * 1.35, (t.mid[1] - t.y) * 2); continue; }
+      for (const t of SK.DEADWOOD.list) { if (!t.L) { stand(t.x, t.z, t.R * 1.35, (t.mid[1] - t.y) * 2); heap(t.x, t.z, t.x, t.z, t.R * 1.15, 0.8, 0.8); continue; }
         const n = Math.max(1, Math.round(t.L / 1.6)), at = (i) => { const s = t.L * i / n, x = t.x + t.way[0] * s, z = t.z + t.way[2] * s; return [x, z, t.y + t.way[1] * s - H(x, z)]; };
-        for (let i = 0, a = at(0); i < n; i++) { const b = at(i + 1); if (a[2] < 2.5 || b[2] < 2.5) put(a[0], a[1], b[0], b[1], t.R * (1 - 0.3 * (i + 0.5) / n), a[2], b[2]); a = b; } }
-      for (const t of SK.ROCKS.feet()) if (t.R > 0.04 && t.R < 6) put(t.x0, t.z0, t.x1, t.z1, t.R, t.h, -1);
+        for (let i = 0, a = at(0); i < n; i++) { const b = at(i + 1); { const R = t.R * (1 - 0.3 * (i + 0.5) / n), on = (c) => SK.clamp(R / 0.16, 0.2, 0.9) * SK.clamp((R * 1.25 + 0.04 - c) / (R * 0.5 + 0.02), 0, 1), p = on(a[2]), q = on(b[2]); if (p + q > 0.05) heap(a[0], a[1], b[0], b[1], R * 0.75, p, q); } if (a[2] < 2.5 || b[2] < 2.5) put(a[0], a[1], b[0], b[1], t.R * (1 - 0.3 * (i + 0.5) / n), a[2], b[2]); a = b; } }
+      for (const t of SK.ROCKS.feet()) { if (t.R > 0.04 && t.R < 6) put(t.x0, t.z0, t.x1, t.z1, t.R, t.h, -1); if (t.R > 0.10 && t.R < 3) { const m = SK.clamp(t.R / 0.4, 0.25, 0.9) * SK.clamp(t.h / 0.12, 0.2, 1); heap(t.x0, t.z0, t.x1, t.z1, t.R * 0.9, m, m); } }
       /* things made by hand: wherever they come down to a hand over the ground, a small upright piece */
       for (const t of SK.models.list) { const F = t.k.foot; if (!F || t.r > 5.5) continue; for (const f of F) { const p = SK.m4.transformPoint(t.m, [f[0], f[1], f[2]]), up = p[1] - H(p[0], p[2]); if (up > 0.22 || up < -0.6) continue;
         /* Of a stone trodden into the way only its crown looks out, and the way itself (the relief above) has risen over many: what lies under the earth takes no light from it. Counted whole, a handful
@@ -153,7 +145,7 @@ void main(){
         let R = f[3] * t.big, h = f[4] * t.big; if (h < 0.4) { const out = up + h - 0.06; if (out < 0.02) continue; R *= Math.sqrt(Math.min(1, out / h)); h = out; } stand(p[0], p[2], R, h); } }
       return all;
     };
-    const trees = gl.createVertexArray(), treeBuffer = gl.createBuffer(); gl.bindVertexArray(trees); gl.bindBuffer(gl.ARRAY_BUFFER, treeBuffer); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(0, 1); gl.bindVertexArray(null);
+    const trees = gl.createVertexArray(), treeBuffer = gl.createBuffer(); gl.bindVertexArray(trees); gl.bindBuffer(gl.ARRAY_BUFFER, treeBuffer); for (let a = 0; a < 2; a++) { gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 4, gl.FLOAT, false, 32, a * 16); gl.vertexAttribDivisor(a, 1); } gl.bindVertexArray(null);
     let rooted = null;
     const tex = SK.glx.texture(gl, { internal: gl.RGBA16F, format: gl.RGBA, type: gl.HALF_FLOAT, width: SIZE, height: SIZE, filter: gl.LINEAR });
     gl.bindTexture(gl.TEXTURE_2D, null);
@@ -170,16 +162,23 @@ void main(){
         gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, null);
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, SIZE, SIZE);
         gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
-        program.use(); G.bind(gl, program, true); program.set('uCorner', [at[0], at[1]]);
-        gl.bindVertexArray(vao); gl.drawArrays(gl.TRIANGLES, 0, 3);
-        if (!rooted && SK.trees) { const T = SK.trees.lib.trees; rooted = SK.trees.list.filter((t) => T[t.v].trunk * t.s > 0.1 && !/^(snag|leaner|windfall|pole)/.test(T[t.v].name)); }
+        gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+        if (!rooted && SK.trees) { const T = SK.trees.lib.trees; rooted = SK.trees.list.filter((t) => T[t.v].roots); }
         if (rooted) {
-          const near = rooted.filter((t) => Math.abs(t.x - cx) < SPAN / 2 + 3 && Math.abs(t.z - cz) < SPAN / 2 + 3), q = new Float32Array(near.length * 4);
-          near.forEach((t, i) => q.set([t.x, t.z, SK.trees.lib.trees[t.v].trunk * t.s * (t.g || 1), t.phase], i * 4));
-          gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE);
-          gl.bindVertexArray(trees); gl.bindBuffer(gl.ARRAY_BUFFER, treeBuffer); gl.bufferData(gl.ARRAY_BUFFER, q, gl.DYNAMIC_DRAW);
-          roots.use().set('uCorner', [at[0], at[1]]); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, near.length); gl.disable(gl.BLEND);
+          const q = []; for (const t of rooted) {
+            if (t.gone || Math.abs(t.x - cx) > SPAN / 2 + 5 || Math.abs(t.z - cz) > SPAN / 2 + 5) continue; const K = SK.trees.lib.trees[t.v].roots, k = t.s * (t.g || 1), c = Math.cos(t.yaw) * k, s = Math.sin(t.yaw) * k, X = (p) => t.x + c * p[0] + s * p[2], Z = (p) => t.z - s * p[0] + c * p[2], much = (r) => SK.clamp(r / 0.15, 0.22, 1);
+            { const f = [K.foot[0], 0, K.foot[1]], r = K.foot[2] * k; q.push(X(f), Z(f), X(f), Z(f), r, r, much(r * 0.5), much(r * 0.5)); }
+            /* where a root has gone under, nothing is heaped any more */
+            for (const line of K.lines) for (let i = 0; i + 1 < line.length; i++) { const a = line[i], b = line[i + 1], on = (p) => much(p[3] * k) * SK.clamp((p[1] + p[3]) / (p[3] * 0.8 + 0.01), 0, 1); if (on(a) + on(b) > 0.05) q.push(X(a), Z(a), X(b), Z(b), a[3] * k, b[3] * k, on(a), on(b)); }
+          }
+          if (heaps) for (let j = Math.floor((at[1] - 4) / 16); j <= (at[1] + SPAN + 4) / 16; j++) for (let i = Math.floor((at[0] - 4) / 16); i <= (at[0] + SPAN + 4) / 16; i++) { const v = heaps.get(i * 4096 + j); if (v) for (let k = 0; k < v.length; k++) q.push(v[k]); }
+          /* where two of them meet the higher heap holds, in both numbers: one is greater there, the other less */
+          gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.bindVertexArray(trees); gl.bindBuffer(gl.ARRAY_BUFFER, treeBuffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(q), gl.DYNAMIC_DRAW); banks.use(); G.bind(gl, banks, true); banks.set('uCorner', [at[0], at[1]]);
+          if (q.length) for (const [eq, r, b] of [[gl.MAX, true, false], [gl.MIN, false, true]]) { gl.blendEquation(eq); gl.colorMask(r, false, b, false); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, q.length / 8); }
+          gl.colorMask(true, true, true, true); gl.blendEquation(gl.FUNC_ADD);
         }
+        gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); program.use(); G.bind(gl, program, true); program.set('uCorner', [at[0], at[1]]);
+        gl.bindVertexArray(vao); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.BLEND);
         if (footed) {
           const near = []; for (let j = Math.floor((at[1] - 8) / 16); j <= (at[1] + SPAN + 8) / 16; j++) for (let i = Math.floor((at[0] - 8) / 16); i <= (at[0] + SPAN + 8) / 16; i++) { const v = footed.get(i * 4096 + j); if (v) near.push(v); }
           const q = new Float32Array(near.reduce((a, v) => a + v.length, 0)); let n = 0; for (const v of near) { q.set(v, n); n += v.length; }

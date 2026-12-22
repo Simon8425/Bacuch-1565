@@ -98,33 +98,37 @@
   };
 
   /* ---------- the shaders ---------- */
-  const VS = `
+  const VS = (G) => `
+uniform vec3 uWind;
+${G.GLSL}
 layout(location = 0) in vec3 aPos; layout(location = 1) in vec3 aNormal; layout(location = 2) in vec4 aUv;
 layout(location = 5) in vec4 iA; layout(location = 6) in vec4 iB; layout(location = 7) in vec4 iC;
 uniform mat4 uViewProj;
-out vec3 vPos; out vec3 vNormal; out vec4 vUv; flat out vec3 vOwn; flat out vec2 vFade;
+out vec3 vPos; out vec3 vNormal; out vec4 vUv; flat out vec3 vOwn; flat out vec2 vFade; out float vOver;
 vec3 turn(vec3 v){ return v + 2.0 * cross(iB.xyz, cross(iB.xyz, v) + iB.w * v); }
-void main(){ vPos = turn(aPos * iA.w) + iA.xyz; vNormal = turn(aNormal); vUv = aUv; vUv.xy *= iA.w; vOwn = iC.xyz; vFade = iC.w >= 0.0 ? vec2(0.0, iC.w) : vec2(1.0 + iC.w, 1.01); gl_Position = uViewProj * vec4(vPos, 1.0); }`;
-  const VS_MOSS = `
+void main(){ vPos = turn(aPos * iA.w) + iA.xyz; vNormal = turn(aNormal); vUv = aUv; vUv.xy *= iA.w; vOwn = iC.xyz; vFade = iC.w >= 0.0 ? vec2(0.0, iC.w) : vec2(1.0 + iC.w, 1.01); { vec2 gs_; vOver = vPos.y - g_height(vPos.xz, gs_); }      /* over the ground as it truly lies there */ gl_Position = uViewProj * vec4(vPos, 1.0); }`;
+  const VS_MOSS = (G) => `
+uniform vec3 uWind;
+${G.GLSL}
 layout(location = 0) in vec3 aPos; layout(location = 1) in vec3 aNormal; layout(location = 2) in vec4 aUv;
 layout(location = 5) in vec4 iA; layout(location = 6) in vec4 iB; layout(location = 7) in vec4 iC;
 uniform mat4 uViewProj; uniform float uShell; out vec3 vRoot;
-out vec3 vPos; out vec3 vNormal; out vec4 vUv; flat out vec3 vOwn; flat out vec2 vFade;
+out vec3 vPos; out vec3 vNormal; out vec4 vUv; flat out vec3 vOwn; flat out vec2 vFade; out float vOver;
 vec3 turn(vec3 v){ return v + 2.0 * cross(iB.xyz, cross(iB.xyz, v) + iB.w * v); }
-void main(){ vPos = turn(aPos * iA.w) + iA.xyz; vNormal = turn(aNormal); vUv = aUv; vUv.xy *= iA.w; vOwn = iC.xyz; vFade = iC.w >= 0.0 ? vec2(0.0, iC.w) : vec2(1.0 + iC.w, 1.01); vRoot = vPos; vPos += (normalize(vNormal) * uShell + vec3(0.0, -0.25, 0.0) * uShell * uShell) * 0.036; gl_Position = uViewProj * vec4(vPos, 1.0); }`;
+void main(){ vPos = turn(aPos * iA.w) + iA.xyz; vNormal = turn(aNormal); vUv = aUv; vUv.xy *= iA.w; vOwn = iC.xyz; vFade = iC.w >= 0.0 ? vec2(0.0, iC.w) : vec2(1.0 + iC.w, 1.01); vRoot = vPos; { vec2 gs_; vOver = vPos.y - g_height(vPos.xz, gs_); } vPos += (normalize(vNormal) * uShell + vec3(0.0, -0.25, 0.0) * uShell * uShell) * 0.036; gl_Position = uViewProj * vec4(vPos, 1.0); }`;
   const FS_MOSS = (G) => `
 ${SK.GLSL_FRAME}
 ${SK.GLSL_LIGHTING}
 #define G_BASE
 ${G.GLSL}
 uniform float uShell;
-in vec3 vRoot; in vec3 vPos; in vec3 vNormal; in vec4 vUv; flat in vec3 vOwn; flat in vec2 vFade;
+in vec3 vRoot; in vec3 vPos; in vec3 vNormal; in vec4 vUv; flat in vec3 vOwn; flat in vec2 vFade; in float vOver;
 ${SK.GLSL_PLATES}
 float n3(vec3 p){ float z = p.y, i = floor(z), f = z - i; f = f * f * (3.0 - 2.0 * f); return mix(g_noise(p.xz + i * vec2(37.0, 17.0)), g_noise(p.xz + (i + 1.0) * vec2(37.0, 17.0)), f); }
 ${SK.GLSL_PELT}
 void main(){
   vec3 Ng = normalize(vNormal), P = vRoot; float dist = distance(uCamPos, P), kind = vUv.z; if (dist > 10.0 || kind > 2.5) discard;
-  float mid = n3(P * 0.9 + 3.0), small = n3(P * 3.1 + 7.0), cush = n3(P * 6.5 + 2.0); vec2 gs; float above = P.y - g_height(P.xz, gs);
+  float mid = n3(P * 0.9 + 3.0), small = n3(P * 3.1 + 7.0), cush = n3(P * 6.5 + 2.0); float above = vOver;
   float tongue = g_noise(vec2(vUv.y * 2.3, vOwn.y * 17.0)) * 0.55 + small * 0.3 + mid * 0.35, moss = smoothstep(0.53, 0.74, Ng.y * 0.52 + tongue * 0.62 + vOwn.z * -0.05 + 0.10 * (1.0 - smoothstep(0.0, 0.5, above)) - (kind > 0.5 ? 0.22 : 0.0)) * (0.35 + 0.65 * vOwn.y) * smoothstep(-0.35, 0.15, Ng.y) * smoothstep(0.36, 0.54, g_noise((P.xz + (vec2(n3(P * 4.3 + 11.0), n3(P * 4.3 + 23.0)) - 0.5) * 0.7 + (vec2(n3(P * 17.0 + 1.0), n3(P * 17.0 + 8.0)) - 0.5) * 0.16) * 1.5 + 61.0) * 0.62 + g_noise(P.xz * 5.2 + 17.0) * 0.38);
   if (kind > 0.5) moss *= smoothstep(0.1, 0.5, Ng.y);
   float tall = moss * (0.3 + 1.0 * smoothstep(0.3, 0.7, cush)) * (1.0 - smoothstep(7.0, 10.0, dist)); if (tall < uShell * 0.8) discard;
@@ -140,13 +144,15 @@ ${SK.GLSL_LIGHTING}
 ${G.GLSL}
 uniform mediump sampler2DArray uAlbedo, uSurface;
 ${SK.GLSL_SCANS}
-in vec3 vPos; in vec3 vNormal; in vec4 vUv; flat in vec3 vOwn; flat in vec2 vFade;
+in vec3 vPos; in vec3 vNormal; in vec4 vUv; flat in vec3 vOwn; flat in vec2 vFade; in float vOver;
 ${SK.GLSL_PLATES}
 ${SK.GLSL_SHARE}
 ${SK.GLSL_LICHEN}
 float n3(vec3 p){ float z = p.y, i = floor(z), f = z - i; f = f * f * (3.0 - 2.0 * f); return mix(g_noise(p.xz + i * vec2(37.0, 17.0)), g_noise(p.xz + (i + 1.0) * vec2(37.0, 17.0)), f); }
 void main(){
   if (sk_notMine(vFade)) discard;
+  /* where it lies in the leaves there is no line either: they have crept up it, and that edge is torn (25b, FS_BARK) */
+  float creep_ = 0.5, soil_ = 0.0; if (vOver < 0.22) { creep_ = n3(vPos * vec3(7.5, 3.0, 7.5) + 5.0) * 0.45 + n3(vPos * 24.0 + 11.0) * 0.33 + mix(0.5, n3(vPos * 73.0 + 3.0), 1.0 - smoothstep(0.006, 0.016, length(fwidth(vPos)))) * 0.22; float rim_ = 0.003 + 1.2 * 0.040 * smoothstep(0.36, 0.72, creep_); soil_ = 1.0 - smoothstep(rim_ - 0.004, rim_ + 0.010, vOver); }
   vec3 Ng = normalize(vNormal), P = vPos, dx = dFdx(P), dy = dFdy(P); float px = length(fwidth(P)), kind = vUv.z; if (kind > 1.5 && kind < 2.5 && dot(Ng, uCamPos - P) < 0.0) Ng = -Ng;      /* the earth between torn-up roots is seen from either side: with its back to the light it was a black disc */
   vec2 ux = dFdx(vUv.xy), uy = dFdy(vUv.xy); vec3 Tu = dx * uy.y - dy * ux.y, Tv = dy * ux.x - dx * uy.x; float inv_ = inversesqrt(max(max(dot(Tu, Tu), dot(Tv, Tv)), 1e-20)); Tu *= inv_; Tv *= inv_; if (dot(cross(dx, dy), Ng) < 0.0) { }
   float mid = n3(P * 0.9 + 3.0), small = n3(P * 3.1 + 7.0), fine = n3(P * 11.0), h = 0.5, rough = 0.9, ao = vUv.w; vec3 c; vec2 b = vec2(0.0);
@@ -181,7 +187,7 @@ void main(){
   } else { float r_ = vUv.x; c = mix(vec3(0.23, 0.205, 0.165), mix(vec3(0.135, 0.100, 0.068), vec3(0.07, 0.056, 0.044), smoothstep(0.3, 0.9, fract(r_ * 4.0 + 0.2 * mid))), 1.0 - smoothstep(0.82, 0.95, r_)) * (0.75 + 0.4 * fine); rough = 0.7; }
   if (kind < 1.5 || kind > 2.5) c = mix(c, dot(c, vec3(0.3, 0.6, 0.1)) * vec3(1.15, 0.99, 0.62), K_deadTone);
   /* moss: a thick pelt along the back, running down the flanks in tongues, thin on what was torn open last */
-  vec2 gs; float above = P.y - g_height(P.xz, gs), wood = uOccOn > 0.5 ? sk_occ(P.xz).r : 0.0;
+  float above = vOver, wood = uOccOn > 0.5 ? sk_occ(P.xz).r : 0.0;
   float tongue = g_noise(vec2(vUv.y * 2.3, vOwn.y * 17.0)) * 0.55 + small * 0.3 + mid * 0.35, moss = smoothstep(0.53, 0.74, Ng.y * 0.52 + tongue * 0.62 + (0.5 - h) * 0.12 + vOwn.z * -0.05 + 0.10 * (1.0 - smoothstep(0.0, 0.5, above)) - (kind > 0.5 ? 0.22 : 0.0)) * (kind > 2.5 ? 0.0 : 1.0) * (0.35 + 0.65 * vOwn.y) * smoothstep(-0.35, 0.15, Ng.y) * smoothstep(0.36, 0.54, g_noise((P.xz + (vec2(n3(P * 4.3 + 11.0), n3(P * 4.3 + 23.0)) - 0.5) * 0.7 + (vec2(n3(P * 17.0 + 1.0), n3(P * 17.0 + 8.0)) - 0.5) * 0.16) * 1.5 + 61.0) * 0.62 + g_noise(P.xz * 5.2 + 17.0) * 0.38);
   float cush = n3(P * 6.5 + 2.0) * 0.6 + n3(P * 15.0) * 0.4, tuft = mix(0.5, n3(P * 36.0), 1.0 - smoothstep(0.006, 0.02, px)) * 0.55 + mix(0.5, n3(P * 120.0), 1.0 - smoothstep(0.002, 0.006, px)) * 0.45; tuft = clamp(tuft * 0.8 + (cush - 0.25) * 0.5, 0.0, 1.0);
   /* the pelt itself from a photograph, laid on from above and from the side */
@@ -195,6 +201,7 @@ void main(){
   ao *= mix(0.40, 1.0, smoothstep(-0.75, 0.80, Ng.y));
   /* earth and damp round its foot */
   float foot = 1.0 - smoothstep(0.0, 0.22, above + (small - 0.5) * 0.16); c *= mix(vec3(1.0), vec3(0.46, 0.41, 0.34), foot * 0.85);
+  if (above < 0.18) { float k_ = clamp((1.0 - max(above, 0.0) / (0.03 + 0.11 * smoothstep(0.25, 0.75, creep_))) * 1.7 - h * 0.6 + (creep_ - 0.5) * 0.9, 0.0, 1.0); k_ = max(k_, soil_); c = mix(c, sk_mould(uAlbedo, P, Ng, dx, dy), max(k_ * 0.85, soil_)); }
   vec3 bump = Tu * b.x + Tv * b.y; bump += (vec3(n3(P * 15.0 + vec3(0.3, 0.0, 0.0)), 0.5, n3(P * 15.0 + vec3(0.0, 0.0, 0.3))) - vec3(n3(P * 15.0), 0.5, n3(P * 15.0))) * 2.8 * edge_ * (1.0 - smoothstep(0.01, 0.035, px));
   SKSurface s; s.N = normalize(Ng + bump - Ng * dot(bump, Ng)); s.Ng = Ng; s.P = P; s.albedo = c; s.rough = rough; s.metal = 0.0; s.thin = 0.06 * edge_;
   s.ao = ao * mix(0.6, 1.0, h) * mix(0.42, 1.0, smoothstep(-0.03, 0.34, above + 0.22 * Ng.y)) * mix(1.0, 0.65 + 0.5 * tuft, edge_);
@@ -250,7 +257,7 @@ void main(){
       { const sq = new Map(); for (const t of list) for (let d = 0; d <= t.L; d += 1) { const x = t.x + Math.cos(t.yaw) * d, z = t.z + Math.sin(t.yaw) * d, k = key(x, z); if (!sq.has(k)) sq.set(k, []); sq.get(k).push([x, z, t.R]); }
         const rows = SK.trees.rows; for (const t of SK.trees.list) { if (!t.late && !t.moved) continue; let on = false; for (let j = -1; j <= 1 && !on; j++) for (let i = -1; i <= 1 && !on; i++) for (const q of sq.get(key(t.x + i * 4, t.z + j * 4)) || []) if (Math.hypot(q[0] - t.x, q[1] - t.z) < q[2] + (t.late ? 0.55 : 0.25)) { on = true; break; } if (on) { rows[t.row * 12 + 3] = 0; t.gone = true; } } }
 
-      const program = new SK.Program(gl, VS, FS(G), 'deadwood'), depth = new SK.Program(gl, VS, FS_DEPTH, 'deadwood-depth'), pelt = new SK.Program(gl, VS_MOSS, FS_MOSS(G), 'log-moss'), buffer = gl.createBuffer();
+      const program = new SK.Program(gl, VS(G), FS(G), 'deadwood'), depth = new SK.Program(gl, VS(G), FS_DEPTH, 'deadwood-depth'), pelt = new SK.Program(gl, VS_MOSS(G), FS_MOSS(G), 'log-moss'), buffer = gl.createBuffer();
       const kinds = names.map((name) => ({ name, levels: [0, 1, 2].map((q) => { const g = KINDS[name].make(q), vao = gl.createVertexArray(); gl.bindVertexArray(vao); SK.glx.buffer(gl, g.D); for (const [a, n, o] of [[0, 3, 0], [1, 3, 12], [2, 4, 24]]) { gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, n, gl.FLOAT, false, 40, o); } SK.glx.buffer(gl, g.I, gl.STATIC_DRAW, gl.ELEMENT_ARRAY_BUFFER); for (let a = 5; a < 8; a++) { gl.enableVertexAttribArray(a); gl.vertexAttribDivisor(a, 1); } gl.bindVertexArray(null); return { vao, n: g.n }; }), out: [[], [], []] })), by = Object.fromEntries(kinds.map((k) => [k.name, k]));
       for (const t of list) t.k = by[t.name];
       const six = SK.m4.sixPlanes(), planesOf = (m) => SK.m4.planes(m, six), seen = (pl, t) => { for (let i = 0; i < 6; i++) { const p = pl[i]; if (p[0] * t.mid[0] + p[1] * t.mid[1] + p[2] * t.mid[2] + p[3] < -t.ball) return false; } return true; };
@@ -269,12 +276,12 @@ void main(){
         draw(frame) {
           const cam = frame.camPos, pl = planesOf(frame.viewProj), zoom = SK.clamp(((frame.lod || frame.proj)[5] || 1.73) / 1.73, 0.8, 3);
           inSquares(frame.planes, cam, 190 * zoom, (t) => { const D = Math.hypot(t.mid[0] - cam[0], t.mid[1] - cam[1], t.mid[2] - cam[2]); if (D > 190 * zoom || !seen(pl, t)) return; const d = Math.max(0, D - t.ball) / zoom, e = KINDS[t.name].R * t.s * 2.8, keep = t.hl === undefined ? 0 : t.hl; let l = d < 11 * e * (keep < 1 ? 1.06 : 0.94) ? 0 : d < 42 * e * (keep < 2 ? 1.06 : 0.94) ? 1 : 2; if (D > (KINDS[t.name].R < 0.12 ? 85 : 150) * zoom * (keep < 0 ? 0.94 : 1.06)) l = -1; SK.handOver(t, l, frame, (at, share) => t.k.out[at].push(t, share === 1 ? 1.01 : share)); });
-          program.use(); engine.bindFrame(program); G.bind(gl, program, true); SK.scans.bind(8, 9); program.set('uAlbedo', 8).set('uSurface', 9); const o = flush(program);
+          program.use(); engine.bindFrame(program); G.bind(gl, program); SK.scans.bind(8, 9); program.set('uAlbedo', 8).set('uSurface', 9); const o = flush(program);
           inSquares(frame.planes, cam, 9, (t) => { if (Math.hypot(t.mid[0] - cam[0], t.mid[1] - cam[1], t.mid[2] - cam[2]) - t.ball < 9 && t.hl !== undefined && t.hl >= 0 && seen(pl, t)) t.k.out[t.hl].push(t, 1.01); });
-          pelt.use(); engine.bindFrame(pelt); G.bind(gl, pelt, true); { const o2 = flush(pelt, 9); o[0] += o2[0]; o[1] += o2[1]; }
+          pelt.use(); engine.bindFrame(pelt); G.bind(gl, pelt); { const o2 = flush(pelt, 9); o[0] += o2[0]; o[1] += o2[1]; }
           gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D_ARRAY, engine.textures.albedo); gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D_ARRAY, engine.textures.surface); engine.stats.drawCalls += o[0]; engine.stats.triangles += o[1];
         },
-        drawShadow(frame, vp, index) { const pl = planesOf(vp); inSquares(pl, null, 0, (t) => { if (seen(pl, t)) t.k.out[index ? 2 : 1].push(t, 1.01); }); depth.use().set('uViewProj', vp); const o = flush(depth); engine.stats.shadowCalls += o[0]; engine.stats.shadowTriangles += o[1]; },
+        drawShadow(frame, vp, index) { const pl = planesOf(vp); inSquares(pl, null, 0, (t) => { if (seen(pl, t)) t.k.out[index ? 2 : 1].push(t, 1.01); }); depth.use().set('uViewProj', vp); G.bind(gl, depth); const o = flush(depth); engine.stats.shadowCalls += o[0]; engine.stats.shadowTriangles += o[1]; },
       });
     },
   });

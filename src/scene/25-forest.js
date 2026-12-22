@@ -355,6 +355,7 @@
       }
       for (let i = list.length; i--;) { const t = list[i]; if (hides(t.x, t.z, t.y + lib.trees[t.v].height * t.s)) list.splice(i, 1); }
       { const runs = SK.ROCKS ? SK.ROCKS.list.filter((t) => t.late) : [], sq = new Map(); for (const t of runs) { const k = Math.floor(t.x / 8) * 4096 + Math.floor(t.z / 8); if (!sq.has(k)) sq.set(k, []); sq.get(k).push(t); } let n = 0; for (const t of list) { let on = false; for (let j = -1; j <= 1 && !on; j++) for (let i = -1; i <= 1 && !on; i++) for (const q of sq.get((Math.floor(t.x / 8) + i) * 4096 + Math.floor(t.z / 8) + j) || []) if (Math.hypot(q.x - t.x, q.z - t.z) < q.s * 0.8 + 0.15) { on = true; break; } if (!on) list[n++] = t; } list.length = n; }
+      if (SK.treeFeetReady) await SK.treeFeetReady();      /* 25c-feet: shaped by workers while the wood was laid out */
       SK.trees = Object.assign(SK.treeRenderer(ctx, lib, list, beyond), { list, lib, beyond });
       /* How much lives on the floor of the wood is a matter of light, and the light of which crowns really stand over a spot: a thicket of noise knew nothing of them, and the floor was one green from the hem to the
          darkest beeches. Here the crowns are laid out once; where they close, last year's leaves lie and little else; under every hole in the roof, a little to the north of it, it is green. Nothing stands

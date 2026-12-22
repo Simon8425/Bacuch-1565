@@ -7,9 +7,22 @@
   const SK = window.SK;
   const MAX_MATS = 64;
 
+  /* A point of a model on the card: 24 bytes for the 32 it is built with, a quarter of all there is of houses and things. Places are whole numbers of one length for the whole mesh (a house of twelve metres: a third of a
+     millimetre), counted from the mesh's own middle of coordinates, so whatever two pieces share stays shared; places in the picture have a size of their own in every point, 1/32767 of it fine */
+  SK.packPoints = (bytes) => {
+    const n = bytes.byteLength / 32 | 0, whole = bytes.byteOffset % 4 ? bytes.slice() : bytes, f = new Float32Array(whole.buffer, whole.byteOffset, n * 8), u = new Uint32Array(whole.buffer, whole.byteOffset, n * 8), out = new ArrayBuffer(n * 24), S = new Int16Array(out), B = new Int8Array(out), U = new Uint32Array(out); let most = 0;
+    for (let i = 0; i < n * 8; i += 8) { const a = Math.abs(f[i]), b = Math.abs(f[i + 1]), c = Math.abs(f[i + 2]); if (a > most) most = a; if (b > most) most = b; if (c > most) most = c; }
+    const unit = 2.384185791015625e-7, w = Math.max(1, Math.ceil(most / 32766 / unit)), k = 1 / (w * unit); if (!(w < 32767)) throw new Error('a model wider than ' + most + ' m does not fit into whole numbers');
+    for (let i = 0; i < n; i++) {
+      const o = i * 8, s = i * 12, x = f[o + 4], y = f[o + 5], big = Math.max(Math.abs(x), Math.abs(y)), e = big > 1e-9 ? Math.max(-20, Math.min(100, Math.ceil(Math.log2(big)))) : 0, q = 32767 / Math.pow(2, e);
+      S[s] = Math.round(f[o] * k); S[s + 1] = Math.round(f[o + 1] * k); S[s + 2] = Math.round(f[o + 2] * k); S[s + 3] = w; U[i * 6 + 2] = u[o + 3]; B[i * 24 + 11] = e; S[s + 6] = Math.round(Math.min(1, Math.max(-1, x * q / 32767)) * 32767); S[s + 7] = Math.round(Math.min(1, Math.max(-1, y * q / 32767)) * 32767); U[i * 6 + 4] = u[o + 6]; U[i * 6 + 5] = u[o + 7];
+    }
+    return new Uint8Array(out);
+  };
+
   const VS = `
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec4 aNormal;
+layout(location = 0) in vec4 aPos;      /* whole numbers, and how long one of them is (SK.packPoints) */
+layout(location = 1) in vec4 aNormal;      /* w: the size of the two numbers of the picture, as a power of two */
 layout(location = 2) in vec2 aUv;
 layout(location = 3) in vec4 aColor;
 layout(location = 4) in vec4 aParams;
@@ -42,7 +55,7 @@ void main(){
   mat4 model = uModel;
   vec4 tint = uTint;
 #endif
-  vec4 world = model * vec4(aPos, 1.0);
+  vec4 world = model * vec4(aPos.xyz * (aPos.w * 2.384185791015625e-7), 1.0);
   int flags = int(aParams.z * 255.0 + 0.5);
   float w = aParams.y;
   if (w > 0.0 && uWindAmp > 0.0) {
@@ -55,7 +68,7 @@ void main(){
   vec3 n = mat3(model) * aNormal.xyz;
   vNormal = normalize(n);
   vPos = world.xyz;
-  vUv = aUv;
+  vUv = aUv * exp2(floor(aNormal.w * 127.0 + 0.5));
   vColor = aColor.rgb * 2.0 * tint.rgb;
   vAo = aColor.a;
   vLayer = int(aParams.x * 255.0 + 0.5);
@@ -432,7 +445,7 @@ void main(){
       const vbo = gl.createBuffer(), ibo = gl.createBuffer();
       gl.bindVertexArray(null);
       gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-      gl.bufferData(gl.ARRAY_BUFFER, geo.vertices, gl.STATIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, SK.packPoints(geo.vertices), gl.STATIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
       /* Half the room where the corners can be told apart by two bytes. The last number, 65535, means "start anew" to the card and is never used */
       const few = geo.vertices.byteLength / SK.STRIDE <= 65535;
@@ -444,9 +457,9 @@ void main(){
       const vao = gl.createVertexArray();
       gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, geo.vbo);
-      const S = SK.STRIDE;
+      const S = 24;
       const at = (loc, size, type, norm, off) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, type, norm, S, off); };
-      at(0, 3, gl.FLOAT, false, 0); at(1, 4, gl.BYTE, true, 12); at(2, 2, gl.FLOAT, false, 16); at(3, 4, gl.UNSIGNED_BYTE, true, 24); at(4, 4, gl.UNSIGNED_BYTE, true, 28);
+      at(0, 4, gl.SHORT, false, 0); at(1, 4, gl.BYTE, true, 8); at(2, 2, gl.SHORT, true, 12); at(3, 4, gl.UNSIGNED_BYTE, true, 16); at(4, 4, gl.UNSIGNED_BYTE, true, 20);
       if (instances) {
         gl.bindBuffer(gl.ARRAY_BUFFER, instances);
         for (let c = 0; c < 5; c++) { gl.enableVertexAttribArray(5 + c); gl.vertexAttribPointer(5 + c, 4, gl.FLOAT, false, 80, c * 16); gl.vertexAttribDivisor(5 + c, 1); }

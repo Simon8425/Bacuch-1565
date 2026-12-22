@@ -58,6 +58,14 @@ void main(){ ivec2 p = ivec2(gl_FragCoord.xy); int n = textureSize(uC, 0).x; vec
     for (let i = 0; i < N * N; i++) { A[i * 4 + 3] = Math.min(255, H[i] * 255); B[i * 4 + 3] = Math.max(0, Math.min(255, 255 * (0.62 + (H[i] - mean[i]) * 1.5))); }
     return [A, B];
   };
+  /* black-brown woodland earth on whatever it has been splashed against: its lumps from the photograph, never its colour (that was of red loam, and on a sunlit trunk it stood pink). Seen from the side the
+     steep face looks to, else it ran down it in long smears */
+  const MOULD = `
+vec3 sk_mould(highp sampler2DArray t, vec3 P, vec3 n, vec3 a, vec3 b){
+  vec3 w = abs(n); vec2 q, x, y; if (w.y > 0.55) { q = P.xz; x = a.xz; y = b.xz; } else if (w.x > w.z) { q = P.zy; x = a.zy; y = b.zy; } else { q = P.xy; x = a.xy; y = b.xy; }
+  const vec3 l = vec3(0.3, 0.6, 0.1); float m = max(dot(textureLod(t, vec3(q / Z_humus, S_humus), 9.0).rgb, l), 0.004), v = dot(textureGrad(t, vec3(q / Z_humus, S_humus), x / Z_humus, y / Z_humus).rgb, l);
+  return vec3(0.070, 0.053, 0.036) * clamp(pow(v / m, 0.9), 0.35, 2.0);
+}`;
   SK.loadScans = async (gl) => {
     SK.scans = await load(gl, 'assets/scans.bin');
     /* the floor of the woods, at full size, in two stacks of its own: its numbers start at a hundred */
@@ -65,6 +73,6 @@ void main(){ ivec2 p = ivec2(gl_FragCoord.xy); int n = textureSize(uC, 0).x; vec
     /* the scanned stones' own pictures: one to a stone, laid on by its own uv (tools/rocks/photopack.py) */
     SK.stoneScans = await load(gl, 'assets/stones.bin');
     const say = (list, from) => list.map((s, i) => `const float S_${s.name} = ${i + from}.0, Z_${s.name} = ${s.size.toFixed(2)};`).join('\n');
-    SK.GLSL_SCANS = say(SK.scans.names, 0) + '\n' + say(SK.floorScans.names, 100);
+    SK.GLSL_SCANS = say(SK.scans.names, 0) + '\n' + say(SK.floorScans.names, 100) + MOULD;
   };
 })();

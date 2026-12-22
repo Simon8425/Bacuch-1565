@@ -33,7 +33,7 @@ void main(){
   float much = smoothstep(0.06, 0.6, B.g) * (0.3 + 0.8 * smoothstep(0.32, 0.62, heap)) * mix(0.3, 1.0, smoothstep(-0.75, 0.2, edge)) * smoothstep(0.1, 0.5, water) * (1.0 - smoothstep(0.35, 0.7, B.a));
   /* the floor itself carries most of its leaves in its picture (tools/ground); here are the ones on top, those that curl up and throw a shade. Under spruce they are strays, on moss few */
   much *= (wood == 7 ? 0.16 : wood == 3 ? 0.45 : 0.75) * (1.0 - 0.55 * g_mossy(xz, B.b));
-  much *= 1.0 - 0.85 * smoothstep(0.35, 0.6, -g_fine(xz).b);      /* they slide off the roots */
+  much *= 1.0 + 0.9 * smoothstep(0.10, 0.50, -g_fine(xz).b);      /* the wind leaves them against stems and roots */
   float thin_ = much * (1.0 - smoothstep(uFar * 0.5, uFar, d)), stay = clamp((thin_ - h.z) / 0.16, 0.0, 1.0) * (1.0 - smoothstep(uFar * 0.82, uFar, d));      /* each one dissolves in its turn */
   if (stay <= 0.0) { drop(); return; }
   vShare = vec2(0.0, 2.0);

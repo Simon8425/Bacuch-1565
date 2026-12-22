@@ -336,20 +336,8 @@ void main(){
     }
   }
 
-  /* ---------- roots: bark worn smooth on top, moss and leaves gathered against them ---------- */
-  if (root_ > 0.01) {
-    Tex bk = layerAt(S_bark_brown, xz, 0.8);
-    /* grey, furrowed along its length */
-    float furrow = g_noise(vec2(dot(xz, acrossRoot) * 95.0, dot(xz, vec2(-acrossRoot.y, acrossRoot.x)) * 9.0)) * 0.65 + g_noise(xz * 31.0) * 0.35;
-    vec3 rind = mix(vec3(0.034, 0.03, 0.026), vec3(0.118, 0.108, 0.094), smoothstep(0.25, 0.75, furrow * 0.7 + clamp(lum(bk.c) * 8.0, 0.0, 1.0) * 0.3));
-    rind *= 0.8 + 0.4 * g_noise(xz * 5.0);
-    float green = smoothstep(0.42, 0.66, g_noise(xz * 2.1 + 41.0) * 0.6 + g_noise(xz * 9.0) * 0.4);
-    rind = mix(rind, mix(vec3(0.03, 0.042, 0.012), vec3(0.075, 0.085, 0.022), g_noise(xz * 37.0)), green * 0.75);
-    float k = smoothstep(0.34, 0.6, root_ + (0.5 - height) * 0.25 + (g_noise(xz * 19.0) - 0.5) * 0.22);
-    /* earth and leaves lie dark against its flanks */
-    float flank = smoothstep(0.06, 0.3, root_) * (1.0 - k); albedo *= 1.0 - 0.5 * flank;
-    albedo = mix(albedo, rind, k); slope = mix(slope, bk.n * 0.6 + acrossRoot * (furrow - 0.5) * 0.9, k); rough = mix(rough, 0.9, k); height = mix(height, 0.75, k); thin *= 1.0 - k; floorShade *= 1.0 - k;
-  }
+  /* ---------- by a stem or a root: earth and leaves lie heaped and damp there (21a, the banks) ---------- */
+  if (root_ > 0.01) { float by_ = smoothstep(0.30, 0.95, root_ + (g_noise(xz * 6.1 + 41.0) - 0.5) * 0.45 + (g_noise(xz * 19.0) - 0.5) * 0.25); albedo *= mix(vec3(1.0), vec3(0.66, 0.62, 0.56), by_); rough = mix(rough, 0.96, by_); thin *= 1.0 - 0.6 * by_; }
 
   /* ---------- close up ---------- */
   /* a photograph a metre and a half wide runs out of detail at one's feet. Its own grain, five
@@ -994,7 +982,7 @@ void main(){
     c_ = mix(c_, mix(vec3(0.036, 0.0275, 0.0165) * (0.75 + 0.5 * mid_), c_ * 0.85, clear_), pud_);
     albedo = mix(albedo, c_, real_); N = normalize(mix(N, normalize(N_ + (N - Ng) * 0.0), real_)); N = normalize(mix(N, vec3(0.0, 1.0, 0.0), pud_ * 0.985 * real_)); b.z = mix(b.z, mix(mix(mix(0.94, g.r, silt_), 0.74, smoothstep(0.35, 1.0, mire_)), 0.055, pud_), real_); b.w = mix(b.w, mix(0.45, 1.0, g.o), real_);
   }
-  float rooty_ = 0.0;      /* where a root lies: it is wood, not a bank of earth */
+  float rooty_ = 0.0;      /* earth heaped against wood: loose and full of leaves, not a face cut in a bank */
   if (floor_ > 0.004) {
     /* ---- the floor of a wood ----
        Last autumn's leaves, whole and rust brown, over last year's, which are half earth already; black mould where boar, feet
@@ -1004,16 +992,25 @@ void main(){
     float edge, crown, grassy = g_pathGrass(xz, gA_, edge, crown), path_ = 1.0 - smoothstep(-0.45, 0.35, edge);
     float b1 = g_noise(xz * 0.19 + 5.0), b2 = g_noise(xz * 0.71 + 41.0), b3 = g_noise(xz * 2.3 + 13.0), b4 = g_noise(xz * 6.7 + 29.0);
     float needles_ = kind_ == 7 ? 0.85 : kind_ == 3 ? 0.45 : 0.1;
+    /* how near a stem or a root is: the wind leaves its leaves there, so no bare mould; moss creeps down from the wood in tongues; against the wood itself the earth is black and damp */
+    float root_ = clamp(-fine_.b, 0.0, 1.0), by_ = root_ > 0.02 ? smoothstep(0.10, 0.75, root_ + (b4 - 0.5) * 0.40 + (g_noise(xz * 21.0 + 7.0) - 0.5) * 0.22) : 0.0;
     float open_ = clamp(smoothstep(0.56, 0.74, b2 * 0.5 + b3 * 0.35 + b4 * 0.15) * 0.85 + path_ * (0.55 + 0.75 * smoothstep(0.3, 0.6, b2 * 0.6 + b3 * 0.4)), 0.0, 1.0);
-    float green = g_mossy(xz, gB_.b) * (1.0 - path_);
+    open_ *= 1.0 - 0.8 * by_;
+    float green = max(g_mossy(xz, gB_.b), by_ * 0.72 * smoothstep(0.47, 0.66, b3 * 0.50 + b4 * 0.35 + b2 * 0.15)) * (1.0 - path_);
     float spiky_ = smoothstep(0.40, 0.60, (b1 * 0.35 + b2 * 0.35 + b3 * 0.2 + b4 * 0.1) + (needles_ - 0.5) * 0.75);
+    vec2 sl_; g_height(xz, sl_); float hol_ = 0.0;
+    if (dist < 28.0) { const float e_ = 0.045, r_ = 0.22; sl_ += vec2(g_fine(xz + vec2(e_, 0.0)).r - g_fine(xz - vec2(e_, 0.0)).r, g_fine(xz + vec2(0.0, e_)).r - g_fine(xz - vec2(0.0, e_)).r) / (2.0 * e_);
+      hol_ = (g_fine(xz + vec2(r_, 0.0)).r + g_fine(xz - vec2(r_, 0.0)).r + g_fine(xz + vec2(0.0, r_)).r + g_fine(xz - vec2(0.0, r_)).r) * 0.25 - fine_.r; }
     /* near by the eye looks between the leaves: its ray is followed down until it meets one, and from there another
        towards the sun, so a curled leaf hides what lies behind it and throws its own small shadow */
     if (dist < 8.0) {
-      float L_ = open_ > 0.55 ? 2.0 : green > 0.5 ? 1.0 : spiky_ > 0.5 ? 6.0 : 0.0, Z_ = ZP, deep_ = (L_ == 2.0 ? 0.026 : L_ == 1.0 ? 0.046 : L_ == 6.0 ? 0.032 : 0.044) * (1.0 - smoothstep(5.0, 8.0, dist)), at_ = 0.0, h_ = floorTop(L_, Z_, p, dx, dy), hp_ = h_; vec2 go_ = -V.xz / max(V.y, 0.28) * deep_;
-      for (int i = 0; i < 9; i++) { if (1.0 - h_ <= at_) break; at_ += 1.0 / 9.0; hp_ = h_; h_ = floorTop(L_, Z_, p + go_ * at_, dx, dy); }
-      if (at_ > 0.0) { float over_ = at_ - (1.0 - h_), was_ = (1.0 - hp_) - (at_ - 1.0 / 9.0); at_ -= 1.0 / 9.0 * clamp(over_ / max(over_ + was_, 1e-3), 0.0, 1.0); } p += go_ * at_;
-      vec2 sl = uSunDir.xz / max(uSunDir.y, 0.25) * deep_; float hid = 0.0; for (int i = 1; i <= 4; i++) { float k = float(i) / 4.0 * max(at_, 0.12); hid = max(hid, floorTop(L_, Z_, p + sl * k, dx, dy) - (1.0 - at_ + k) - 0.03); } shut = max(shut, smoothstep(0.0, 0.2, hid) * 0.75 * floor_);
+      float L_ = open_ > 0.55 ? 2.0 : green > 0.5 ? 1.0 : spiky_ > 0.5 ? 6.0 : 0.0, Z_ = ZP, deep_ = (L_ == 2.0 ? 0.026 : L_ == 1.0 ? 0.046 : L_ == 6.0 ? 0.032 : 0.044) * (1.0 - smoothstep(5.0, 8.0, dist)), at_ = 0.0, h_ = floorTop(L_, Z_, p, dx, dy);
+        /* how fast the ray sinks under the ground itself, not under a level: on a bank by a root it was let run far too long, and the leaves there were combed into steps. As many looks as the way is long (7 mm each),
+           the first at another depth in every point, and three more to close in on the leaf that was met */
+        float sink_ = max(V.y - dot(sl_, V.xz), 0.28); vec2 go_ = -V.xz / sink_ * deep_; float many_ = clamp(ceil(length(go_) / 0.007), 5.0, 18.0), step_ = 1.0 / many_, was_at = 0.0;
+      for (int i = 0; i < 19; i++) { if (1.0 - h_ <= at_ || at_ >= 1.0) break; was_at = at_; at_ = min(1.0, at_ + step_ * (i == 0 ? 0.35 + 0.65 * dither : 1.0)); h_ = floorTop(L_, Z_, p + go_ * at_, dx, dy); }
+      if (at_ > 0.0) { float lo_ = was_at, up_ = at_; for (int i = 0; i < 3; i++) { float mid_ = (lo_ + up_) * 0.5; if (1.0 - floorTop(L_, Z_, p + go_ * mid_, dx, dy) <= mid_) up_ = mid_; else lo_ = mid_; } at_ = (lo_ + up_) * 0.5; } p += go_ * at_;
+      vec2 sl = uSunDir.xz / max(uSunDir.y - dot(sl_, uSunDir.xz), 0.25) * deep_; float hid = 0.0; for (int i = 1; i <= 4; i++) { float k = float(i) / 4.0 * max(at_, 0.12); hid = max(hid, floorTop(L_, Z_, p + sl * k, dx, dy) - (1.0 - at_ + k) - 0.03); } shut = max(shut, smoothstep(0.0, 0.2, hid) * 0.75 * floor_);
     }
     int top_ = -1; dice1 = -1.0;
     if (dist > 5.5) { float q0 = fract(52.9829189 * fract(dot(gl_FragCoord.yx + uGrain, vec2(0.06711056, 0.00583715)))); dice1 = dither; dice2 = fract(dither * 7.13 + q0); float d3 = fract(dice2 * 3.7 + dither), d4 = fract(dice2 * 5.3 + dither * 2.0), d5 = fract(dice2 * 9.1 + dither * 3.0);
@@ -1032,25 +1029,11 @@ top_ = showing(green * 0.95) > d3 ? 1 : showing(open_ * 0.9) > d4 ? 2 : showing(
     { float l_ = dot(g.c, vec3(0.3, 0.6, 0.1)), q_ = g.c.g / max(g.c.r, 1e-4), dead_ = max(1.0 - smoothstep(0.96, 1.10, q_), smoothstep(0.55, 0.75, g.c.b / max(g.c.g, 1e-4)) * (1.0 - smoothstep(1.12, 1.22, q_))); g.c = mix(g.c, mix(g.c, l_ * vec3(1.24, 0.97, 0.46), K_litterTone) * K_litterLight, dead_); }      /* a leaf of the year before last is grey, not green, however it lies */
     /* below the trees that bore: a drift here and there, thick in the middle, gone three steps on */
     if (dist < 16.0 && K_mast > 0.0) { float bore = smoothstep(0.50, 0.70, g_noise(xz * 0.27 + 137.0) * 0.72 + b3 * 0.28) * (1.0 - smoothstep(11.0, 16.0, dist)) * (1.0 - 0.7 * green) * (1.0 - 0.8 * path_); if (bore > 0.02) mastLayer(xz, max(least, most * 0.45), 0.42 * bore * K_mast, kind_ == 7 ? 1.0 : kind_ == 3 ? 0.55 : 0.0, g.c, g.n); }
-    vec2 sl_; g_height(xz, sl_); float hol_ = 0.0;
-    if (dist < 28.0) { const float e_ = 0.045, r_ = 0.22; sl_ += vec2(g_fine(xz + vec2(e_, 0.0)).r - g_fine(xz - vec2(e_, 0.0)).r, g_fine(xz + vec2(0.0, e_)).r - g_fine(xz - vec2(0.0, e_)).r) / (2.0 * e_);
-      hol_ = (g_fine(xz + vec2(r_, 0.0)).r + g_fine(xz - vec2(r_, 0.0)).r + g_fine(xz + vec2(0.0, r_)).r + g_fine(xz - vec2(0.0, r_)).r) * 0.25 - fine_.r; }
-    /* a root: grey-brown bark drawn out along it, worn where feet go, mossy above, leaves and black earth heaped against it */
-    float root_ = clamp(-fine_.b, 0.0, 1.0);
-    if (root_ > 0.02) {
-      vec2 f2 = vec2(g_fine(xz + vec2(0.05, 0.0)).b - g_fine(xz - vec2(0.05, 0.0)).b, g_fine(xz + vec2(0.0, 0.05)).b - g_fine(xz - vec2(0.0, 0.05)).b); vec2 across = normalize(f2 + 1e-5);
-      /* its skin is the bark of the trees about, laid on from three sides. Drawn out along the root by its own direction, the pattern ran together wherever that turned, and the root stood there like wet clay */
-      vec3 w3_ = pow(abs(normalize(vec3(-sl_.x, 1.0, -sl_.y))), vec3(4.0)), ddx_ = dFdx(vPos) * 1.1, ddy_ = dFdy(vPos) * 1.1, q3_ = vPos * 1.1; w3_ /= w3_.x + w3_.y + w3_.z; float Lb_ = kind_ == 7 || kind_ == 3 ? uRootBark.y : uRootBark.x;
-      vec4 bx_ = textureGrad(uAlbedo, vec3(q3_.zy, Lb_), ddx_.zy, ddy_.zy), by_ = textureGrad(uAlbedo, vec3(q3_.xz, Lb_), ddx_.xz, ddy_.xz), bz_ = textureGrad(uAlbedo, vec3(q3_.xy, Lb_), ddx_.xy, ddy_.xy), bk_ = bx_ * w3_.x + by_ * w3_.y + bz_ * w3_.z;
-      float fur = clamp(dot(bk_.rgb, vec3(0.3, 0.6, 0.1)) / max(dot(textureLod(uAlbedo, vec3(0.5, 0.5, Lb_), 9.0).rgb, vec3(0.3, 0.6, 0.1)), 0.01) * 0.5, 0.0, 1.0), k = smoothstep(0.30, 0.52, root_ + (0.5 - g.h) * 0.3 + (b4 - 0.5) * 0.2), mossy_ = smoothstep(0.5, 0.7, b3 * 0.6 + b4 * 0.4) * (1.0 - path_);
-      g.c *= 1.0 - 0.55 * smoothstep(0.05, 0.28, root_) * (1.0 - k);
-      vec3 rind = mix(vec3(0.026, 0.021, 0.016), vec3(0.094, 0.080, 0.062), smoothstep(0.15, 0.85, fur)) * (kind_ == 7 || kind_ == 3 ? 0.85 : 1.15) * mix(0.75, 1.1, b3); rind = mix(rind, mix(vec3(0.026, 0.034, 0.008), vec3(0.07, 0.076, 0.018), fur), mossy_ * 0.8);
-      g.c = mix(g.c, rind, k); g.n = mix(g.n, (textureGrad(uSurface, vec3(q3_.xz, Lb_), ddx_.xz, ddy_.xz).rg * 2.0 - 1.0) * 1.2, k); g.r = mix(g.r, 0.8, k); g.o = mix(g.o, 0.6 + 0.5 * fur, k);
-    }
+    if (by_ > 0.01) { float close_ = by_ * smoothstep(0.55, 0.98, root_ + (b4 - 0.5) * 0.25); g.c *= mix(vec3(1.0), vec3(0.64, 0.58, 0.52), 0.35 * by_ + 0.50 * close_); g.o *= 1.0 - 0.30 * close_; }
     float damp_ = clamp(hol_ * 16.0, 0.0, 1.0), mire_ = path_ * smoothstep(0.6, 0.76, g_noise(xz * 0.62 + 141.0) + (b3 - 0.5) * 0.14) * smoothstep(0.42, 0.62, g_noise(xz * 0.047 + 19.0));
     vec3 c_ = g.c * mix(0.40, 1.10, smoothstep(0.15, 0.95, g.o)) * (1.0 - 0.36 * damp_) * (0.84 + 0.32 * b1) * mix(vec3(1.0), vec3(0.56, 0.48, 0.38), mire_);
     vec3 Nr_ = normalize(vec3(-sl_.x, 1.0, -sl_.y)), T_ = normalize(vec3(1.0, 0.0, 0.0) - Nr_ * Nr_.x), B_ = cross(T_, Nr_); vec2 t_ = g.n * 2.0 * (1.0 - smoothstep(22.0, 70.0, dist) * 0.7);
-    { rooty_ = smoothstep(0.16, 0.42, root_) * floor_; float b_ = smoothstep(0.84, 0.72, Ng.y) * (1.0 - rooty_); c_ = mix(c_, dot(c_, vec3(0.3, 0.6, 0.1)) * vec3(1.22, 0.97, 0.72), b_ * 0.85); } albedo = mix(albedo, c_, floor_); N = normalize(mix(N, normalize(T_ * t_.x + B_ * t_.y + Nr_), floor_)); b.z = mix(b.z, mix(max(g.r, 0.9), 0.84, mire_), floor_); b.w = mix(b.w, mix(0.42, 1.0, g.o) * (1.0 - 0.3 * damp_), floor_);
+    { rooty_ = smoothstep(0.10, 0.40, root_) * floor_; float b_ = smoothstep(0.84, 0.72, Ng.y) * (1.0 - rooty_); c_ = mix(c_, dot(c_, vec3(0.3, 0.6, 0.1)) * vec3(1.22, 0.97, 0.72), b_ * 0.85); } albedo = mix(albedo, c_, floor_); N = normalize(mix(N, normalize(T_ * t_.x + B_ * t_.y + Nr_), floor_)); b.z = mix(b.z, mix(max(g.r, 0.9), 0.84, mire_), floor_); b.w = mix(b.w, mix(0.42, 1.0, g.o) * (1.0 - 0.3 * damp_), floor_);
   }
   /* what is neither way nor leaves under the crowns: bare stony ground. It was as pale as out on the rocks, and a fleck of sun burnt it white */
   if (uOccOn > 0.5 && K_greyGround > 0.0) { float w_ = smoothstep(0.12, 0.40, sk_occ(xz).r) * (1.0 - clamp(floor_ + real_, 0.0, 1.0)) * K_greyGround, l_ = dot(albedo, vec3(0.3, 0.6, 0.1)); w_ *= 1.0 - smoothstep(1.02, 1.12, albedo.g / max(albedo.r, 1e-4)); albedo = mix(albedo, l_ * vec3(1.20, 0.96, 0.58) * mix(1.0, 0.58, smoothstep(0.05, 0.16, l_)), w_); }
