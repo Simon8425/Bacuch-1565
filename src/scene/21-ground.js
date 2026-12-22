@@ -67,7 +67,7 @@
           /* grass down the middle, in the village too: wheels run on either side of it */
           if (road.width > 1.9) isle = Math.max(isle, Math.max(K_.green, smooth(0.36, 0.50, n2(a_ / 8, id_ + 21, 957)) * (1 - 0.75 * K_.wet)) * (1 - atBridge) * smooth(1.0, 1.3, hw) * smooth(0.60, 0.24, Math.abs(was + (n2(a_ / 7, id_, 949) - 0.5) * 0.7) + (n2(a_ / 1.3, was * 1.4, 951) - 0.5) * 0.5) * smooth(0.22, 0.40, n2(a_ / 2.7, id_ + 4, 953))); }
         /* in the village street: knots of knotgrass and plantain where no wheel goes, closer together towards its sides */
-        if (town > 0.05 && road.width > 1.9) { const w_ = Math.abs(was), t_ = smooth(0.60, 0.70, n2(x / 1.9, z / 1.9, 961) * 0.62 + n2(x / 0.62, z / 0.62, 963) * 0.30 + 0.17 * smooth(0.9, 2.1, w_) + 0.06 * smooth(0.35, 0.1, w_)); isle = Math.max(isle, 0.95 * t_ * town * (1 - atBridge) * smooth(0.0, 0.25, Math.abs(w_ - 0.74))); }
+        if (town > 0.05 && road.width > 1.9) { const w_ = Math.abs(was), t_ = smooth(0.60, 0.70, n2(x / 1.9, z / 1.9, 961) * 0.62 + n2(x / 0.62, z / 0.62, 963) * 0.30 + 0.21 * smooth(0.8, 2.0, w_) + 0.27 * smooth(0.50, 0.14, w_) * smooth(0.34, 0.56, n2(a_ / 9, id_ + 77, 967)));      /* along the middle, where neither wheel nor hoof goes, it holds for some steps together and then breaks off */ isle = Math.max(isle, 0.95 * t_ * town * (1 - atBridge) * smooth(0.0, 0.25, Math.abs(w_ - 0.74))); }
         for (const s of [1, 2]) { const b_ = bay(s), at = (s === 1 ? 1 : -1) * (hw0 + 0.35 + 0.5 * n2(a_ / 9, id_ + s * 13, 895)); if (b_ > 0.25) isle = Math.max(isle, smooth(0.25, 0.6, b_) * big_ * free_ * smooth(0.62, 0.22, Math.abs(was - at) + (n2(a_ / 1.9, id_ + s, 897) - 0.5) * 0.4) * smooth(0.26, 0.42, n2(a_ / 5.5, id_ + s * 19, 899))); }
       }
       const edge = road.d - hw, span = L.bridge.x === undefined ? 0 : smooth(15, 8.4, Math.hypot(x - L.bridge.x, z - L.bridge.z));
@@ -136,7 +136,8 @@
         if (pd > 0.1 && pd < 1.5 && worn < 0.5) tall = Math.max(tall, 0.75 + wob * 0.3);
       }
       const wd = wallDist(x, z);
-      if (wd < 1.4 && worn < 0.5) tall = Math.max(tall, (1 - smooth(0.5, 1.4, wd)) * 0.95);
+      /* no scythe and no cow's tongue gets to the foot of a fence: it stands there rank and green, knee high, in some places wide, in some hardly at all */
+      const byWall = worn < 0.5 ? (1 - smooth(0.35, 0.7 + 1.5 * smooth(0.3, 0.65, n2(x / 3.1, z / 3.1, 971)), wd)) * (1 - smooth(0.2, 0.5, worn)) : 0; if (byWall > 0) tall = Math.max(tall, byWall * (0.72 + 0.28 * n2(x / 1.3, z / 1.3, 973)));
       /* big grass, each kind where it would really stand:
          1 uncut hay meadow, 2 reeds and canary grass by the water, 3 small-reed in clearings
          and at the wood's edge, 4 cocksfoot along walls and hedges, 5 hair grass under spruce,
@@ -149,7 +150,7 @@
       /* the same noise that thins the trees (25-forest): the sun reaches the ground only where none stand */
       const open_ = f.k > 0.12 ? 1 - smooth(0.26, 0.38, n2(x / 15, z / 15, 341)) : 0;
       if (f.k > 0.12) { if (f.k < 0.26 || open_ > 0.4) { big = Math.max(smooth(0.1, 0.16, f.k) * (1 - smooth(0.17, 0.25, f.k)) * smooth(0.4, 0.62, sn), smooth(0.75, 1.0, open_) * 0.16 * smooth(0.45, 0.6, sn)) * far_; kind = 3; } else if (f.kind !== 'mixed') { big = smooth(0.74, 0.86, sn) * 0.16 * far_; kind = 5; } }
-      if (wd < 1.5 && worn < 0.45) { const k = (1 - smooth(0.6, 1.5, wd)) * smooth(0.28, 0.5, sn); if (k > 0.15) { big = k; kind = 4; } }
+      if (wd < 2.2 && worn < 0.45) { const k = byWall * smooth(0.28, 0.5, sn); if (k > 0.15) { big = k; kind = 4; } }
       if (f.k > 0) {
         const needle = f.kind === 'spruce' ? 1 : f.kind === 'mixed' ? 0.75 : 0.35, patch = fbm(x / 7, z / 7, 3, 87);
         /* under closed crowns no meadow stands: leaves and needles, moss in cushions, a thin
@@ -220,6 +221,7 @@
       const mix2 = smooth(0.4, 0.66, middle * 0.62 + fine * 0.38);
       /* dust and wheels: beside a way the grass is thinner, paler and drier */
       { const by = (1 - smooth(0.1, 1.5, edge + wob2 * 0.8)) * (0.45 + 0.75 * middle) * (1 - wet) * (1 - f.k * 0.5); dry = Math.max(dry, by * 0.5); lush *= 1 - by * 0.45; }
+      if (byWall > 0) { dry *= 1 - 0.8 * byWall; lush = Math.max(lush, 0.75 * byWall); }
       if (field && field.kind === 'stubble') { dry = mix(dry, 1, field.k); lush *= 1 - field.k; }
       if (field && field.kind === 'ripe') { dry = mix(dry, 1, field.k); lush *= 1 - field.k; }
       if (field && /beans|white|yellow|clover/.test(field.kind)) { dry *= 1 - field.k; lush = mix(lush, field.kind === 'beans' ? 1 : 0.6, field.k); }
@@ -364,6 +366,22 @@
     update(ctx) { G.follow(ctx.camera.renderPos); },
   });
 
+  /* THE SWARD GROWS IN TUSSOCKS. Grass is no carpet of single tufts strewn evenly: every foot or two a stool of it stands a hand or two above the trodden, grazed or shaded turf between, each of one kind,
+     one colour and one height, blades leaning out from its middle like water from a spring. Blades (25d), the leaves at their feet (26) and the earth under both (20) ask for them here, so all of them mean the same ones.
+     x: how deep in it this spot lies, 1 in the middle, 0 outside (between 1 and 'reach' radii off it is below nought); y: how high it is, z: its colour, w: its kind (dice). a: metres from its middle, R: its radius */
+  const tussocks = (name, cells) => `
+vec4 ${name}(vec2 xz, float rank, float reach, out vec2 a, out float R){
+  const float CS = 0.50; vec2 q = xz / CS, b = floor(q${cells === 2 ? ' - 0.5' : ''}); vec4 best = vec4(-9.0, 0.0, 0.0, 0.0); a = vec2(0.0); R = 0.2; float most = 0.0;
+  for (int j = ${cells === 2 ? 0 : -1}; j <= 1; j++) for (int i = ${cells === 2 ? 0 : -1}; i <= 1; i++) {
+    vec2 c = b + vec2(float(i), float(j)); vec4 h = g_hash4(uvec2(ivec2(c) + 16384), 201u); if (h.z > mix(0.44, 0.96, rank)) continue;
+    vec4 k = fract(h.yzwx * vec4(97.31, 61.7, 113.9, 83.3) + h.wxyz * 7.9);
+    vec2 d = xz - (c + 0.5 + (h.xy - 0.5) * 0.8) * CS; float t = k.z * 6.2832, r = (0.10 + 0.17 * h.w * h.w) * mix(0.85, 1.1, rank); vec2 e = vec2(cos(t), sin(t));
+    float u = dot(d, e), v = dot(d, vec2(-e.y, e.x)) * (1.0 + 0.55 * k.w), l = sqrt(u * u + v * v) / r; if (l >= reach) continue;
+    float w = (reach - l) * (0.45 + 0.55 * k.x); if (w > most) { most = w; best = vec4(1.0 - l * l, k.x, fract(k.y * 5.7 + h.w * 3.1), k.y); a = d; R = r; }
+  }
+  return best;
+}`;
+
   G.GLSL = `
 uniform highp sampler2D uGH;
 uniform mediump sampler2DArray uGMap;
@@ -457,9 +475,9 @@ vec3 g_headTone(GMeadow m, vec2 S){
   int kind = int(S.y + 0.5);
   if (kind == 7) return vec3(0.33, 0.24, 0.1);
   if (kind == 8) return vec3(0.105, 0.135, 0.15);
-  vec3 tips = mix(m.tone * 1.12 + vec3(0.016, 0.010, 0.0), vec3(0.172, 0.126, 0.070), 0.36 + 0.3 * m.dry);
+  vec3 tips = mix(m.tone * 1.12 + vec3(0.016, 0.010, 0.0), vec3(0.158, 0.130, 0.066), 0.36 + 0.3 * m.dry);
   if (kind == 0) return tips;
-  vec3 own = kind == 1 ? vec3(0.178, 0.124, 0.070) : kind == 2 ? vec3(0.14, 0.13, 0.065) : kind == 3 ? vec3(0.26, 0.22, 0.12) : kind == 4 ? vec3(0.15, 0.16, 0.07) : kind == 5 ? vec3(0.2, 0.135, 0.08) : vec3(0.28, 0.225, 0.115);
+  vec3 own = kind == 1 ? vec3(0.164, 0.131, 0.066) : kind == 2 ? vec3(0.14, 0.13, 0.065) : kind == 3 ? vec3(0.26, 0.22, 0.12) : kind == 4 ? vec3(0.15, 0.16, 0.07) : kind == 5 ? vec3(0.2, 0.135, 0.08) : vec3(0.28, 0.225, 0.115);
   return mix(tips, own, S.x * 0.8);
 }
 float g_standHeight(float tall, vec2 S){
@@ -490,6 +508,18 @@ float g_tuftShade(vec2 xz, vec3 sun, float height){
     shade = max(shade, (1.0 - smoothstep(wide * 0.82, wide * 1.12, ragged)) * (1.0 - 0.42 * t) * (0.55 + 0.45 * k.z));
   }
   return shade;
+}
+
+${tussocks('g_tussock', 3)}
+${tussocks('g_tussockIn', 2)}
+/* how thick they stand: few in grazed turf, shoulder to shoulder in an uncut meadow and against a fence */
+float g_tussockRank(float tall, float big){ return max(smoothstep(0.10, 0.72, tall), big * 0.85); }
+/* the turf and its tussocks in metres: what the map calls tall, grown out */
+float g_swardHigh(float tall){ return mix(0.085, 0.42, smoothstep(0.06, 0.92, tall)); }
+/* what the tussocks on the side of the sun take from a spot 'low' metres up, in a stand H high */
+float g_tussockShade(vec2 xz, vec3 sun, float rank, float H, float low){
+  vec2 to = sun.xz / max(sun.y, 0.32), a; float R, up = clamp(H * 0.62, 0.05, 0.34); vec4 K = g_tussockIn(xz + to * up, rank, 1.0, a, R); if (K.x <= 0.0) return 0.0;
+  return smoothstep(0.0, 0.45, K.x) * smoothstep(-0.15, 0.40, mix(0.9, 1.5, K.y) - (low + up) / max(H, 0.05) + 0.25);
 }
 
 /* how much grass may grow here as far as the path and trodden ground are concerned:

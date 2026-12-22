@@ -303,6 +303,14 @@ vec3 sk_grassHue(vec3 c, float sun){
   vec3 b = vec3(clamp(c.r, c.g * mix(0.30, 0.38, s), c.g * mix(0.46, 0.55, s)), c.g, clamp(c.b, c.g * mix(0.24, 0.14, s), c.g * mix(0.58, 0.36, s)));
   b *= l / max(dot(b, w), 1e-6); return mix(c, b, green);
 }
+/* The blade itself. The bounds above are those of leaves: 55 red to 100 green at the most made one emerald of every meadow, whatever the paint said. On the pictures the owner holds up (grass-reference) sunlit
+   grass has 72 to 88 red and 22 to 30 blue to 100 green in linear light, its shade 62 to 76 and 18 to 34: olive, never lime, for it is dull. So the paint decides, tussock by tussock, and only what would be neon or mint is held back */
+vec3 sk_swardHue(vec3 c, float sun){
+  float green = smoothstep(1.0, 1.12, c.g / max(c.r, 1e-5)) * smoothstep(1.0, 1.4, c.g / max(c.b, 1e-5)); if (green <= 0.0) return c;
+  float s = clamp(sun, 0.0, 1.0); const vec3 w = vec3(0.2126, 0.7152, 0.0722);
+  vec3 b = vec3(clamp(c.r, c.g * mix(0.52, 0.58, s), c.g * mix(0.86, 0.94, s)), c.g, clamp(c.b, c.g * mix(0.20, 0.17, s), c.g * mix(0.44, 0.34, s)));
+  b *= dot(c, w) / max(dot(b, w), 1e-6); return mix(c, b, green);
+}
 /* a gleam on a blade of grass: the skin of wax mirrors the sky and the sun in their own colour, which is what makes a meadow look silver and grey green from afar.
    sk_laid gave half of it the green of the blade, and the meadow stayed one painted green */
 vec3 sk_laidOwn(vec3 lit, vec3 g, float top, float into, vec3 V){ const vec3 w = vec3(0.2126, 0.7152, 0.0722); float l0 = max(dot(lit, w), 1e-5), g0 = dot(g, w); return lit + g * mix(1.0, into, smoothstep(0.05, 0.80, dot(-V, uSunDir))) / (1.0 + g0 / (l0 * top)); }
@@ -457,7 +465,7 @@ vec3 evaluateLighting(SKMatter m){
     shadow = sh * k * lee_; if (uShow == 0 && s.thin > 0.02) { float over_ = sk_leafOver(s.P, s.ao, dist); shadow *= mix(1.0, mix(0.22, 1.0, over_), smoothstep(3.0, 9.0, dist)); sk_glow = 0.50 * mix(1.0, over_, 0.6); }
   } else {
   if (kind == 1) sk_sideFill = 0.35; else if (kind == 2) sk_sideFill = 0.3; else if (kind == 3 || kind == 7) { sk_sideFill = 0.2; sk_porous = kind == 3 ? smoothstep(0.7, 0.9, s.rough) : 0.0; at += s.Ng * 0.02; taps = dist < 11.0 ? 8.0 : 4.0; }
-  else if (kind == 4) { sk_creaseAmount = 0.9; sk_glow = mix(0.95, 0.5, smoothstep(0.98, 1.16, s.albedo.g / max(s.albedo.r, 1e-4))); { float into_ = smoothstep(0.35, 0.95, dot(-V, uSunDir)); s.albedo *= mix(vec3(1.0), vec3(0.74, 0.90, 0.86), into_ * smoothstep(0.98, 1.16, s.albedo.g / max(s.albedo.r, 1e-4))); } sk_quick = uSwap != 18; if (uSwap != 19) at += uSunDir * 0.022; taps = uSwap == 19 ? 8.0 : 2.0 + 2.0 * floor(2.0 * sk_grassNear(dist) + 0.5); }      /* 6, 4, 2 looks, on the same band as everything else about grass */
+  else if (kind == 4) { sk_creaseAmount = 0.9; sk_glow = mix(0.95, 0.5, smoothstep(0.98, 1.16, s.albedo.g / max(s.albedo.r, 1e-4))); { float into_ = smoothstep(0.35, 0.95, dot(-V, uSunDir)); s.albedo *= mix(vec3(1.0), vec3(0.84, 0.90, 0.80), into_ * smoothstep(0.98, 1.16, s.albedo.g / max(s.albedo.r, 1e-4))); } sk_quick = uSwap != 18; if (uSwap != 19) at += uSunDir * 0.022; taps = uSwap == 19 ? 8.0 : 2.0 + 2.0 * floor(2.0 * sk_grassNear(dist) + 0.5); }      /* 6, 4, 2 looks, on the same band as everything else about grass */
   else if (kind == 5) taps = 2.0; else if (kind == 8 || kind == 9) { at += uSunDir * 0.03; taps = 6.0; }
   else if (kind == 0 && s.thin > 0.5) { at += uSunDir * 0.075; sk_glow = 1.5; }      /* a sheet of linen over poles: the sun on its upper side comes through, and the side one sees from below is not in the shadow of its own upper side */
   if (dist > 34.0) taps = min(taps, 4.0);
@@ -482,7 +490,7 @@ vec3 evaluateLighting(SKMatter m){
        on the same plate warm, and retain occlusion between blades. */
     float green = smoothstep(1.0, 1.18, colour.g / max(colour.r, 1e-4));
     sk_among(s, shadow);
-    s.albedo = mix(s.albedo, colour * mix(vec3(0.76, 0.84, 1.06), vec3(0.76, 0.9, 1.08), min(shadow, 1.0)), green);
+    s.albedo = mix(s.albedo, colour * mix(vec3(0.80, 0.85, 0.94), vec3(0.89, 0.90, 0.90), min(shadow, 1.0)), green);
   }
   }
   if (uOccOn > 0.5) { float wood_ = sk_inWood(s.P.xz); if (kind == 3 || kind == 2 || kind == 13) s.albedo *= mix(vec3(1.0), vec3(1.17, 1.07, 0.93) * mix(vec3(1.03, 1.0, 0.95), vec3(1.0), clamp(shadow, 0.0, 1.0)), wood_ * smoothstep(1.0, 1.12, s.albedo.r / max(s.albedo.g, 1e-4))); }      /* leaf mould is a rusty brown */
@@ -530,7 +538,7 @@ vec3 evaluateLighting(SKMatter m){
   if (uShow == 0 && (kind == 2 || kind == 3 || kind == 5 || kind == 12) && uOccOn > 0.5) lit.g = mix(lit.g, max(lit.g, lit.r * K_shadeRust), 0.9 * sk_inWood(s.P.xz) * (1.0 - min(shadow, 1.0)));      /* green first, then blue: blue alone turned the shade on the litter purple */
   if (uShow == 0 && (kind == 2 || kind == 3 || kind == 5 || kind == 12) && uOccOn > 0.5) lit.b = mix(lit.b, max(lit.b, lit.g * K_shadeCool), 0.92 * sk_inWood(s.P.xz) * (1.0 - min(shadow, 1.0)) * smoothstep(1.04, 0.96, lit.g / max(lit.r, 1e-5)));
   if (uShow == 0 && sk_tawny > 0.0) lit = sk_deepBrown(lit, s.albedo, sk_tawny, shadow);
-  if (uShow == 0 && kind != 0 && kind != 7 && kind != 12 && kind != 13) lit = kind == 3 || kind == 4 ? mix(sk_verdure(lit, shadow * 1.3, kind == 4 ? 0.50 : 0.40), sk_grassHue(lit, shadow * 1.3), 0.35) : sk_grassHue(lit, shadow * 1.3);      /* herbs, ferns and young trees in the deep green; grass and grassy ground a third of the way towards it, over their own bounds */
+  if (uShow == 0 && kind != 0 && kind != 7 && kind != 12 && kind != 13) lit = kind == 4 ? sk_swardHue(lit, shadow * 1.3) : kind == 3 ? mix(sk_verdure(lit, shadow * 1.3, 0.40), sk_grassHue(lit, shadow * 1.3), 0.35) : sk_grassHue(lit, shadow * 1.3);      /* herbs, ferns and young trees in the deep green; grass and grassy ground a third of the way towards it, over their own bounds */
   if (uShow == 0 && (kind == 1 || kind == 2) && true_ > 0.0) lit += s.albedo * sk_spotWarm(s.P, s.N, s.ao, shadow);
   if (uShow == 0 && (kind == 12 || kind == 2) && uOccOn > 0.5) lit *= sk_stemRound(s.P, s.N, shadow);
   if (kind == 1 || kind == 4 || kind >= 10) lit = sk_oneShade(lit, colour, s.P, shadow, dist);      /* a stone in the shade too: pale as it is, it stood there like a lamp */

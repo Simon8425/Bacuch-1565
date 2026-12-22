@@ -44,13 +44,17 @@ void main(){ ivec2 p = ivec2(gl_FragCoord.xy); int n = textureSize(uC, 0).x; vec
     };
     /* the undergrowth: short blades, clover and straw lying anyhow, so no bare floor is seen between the tufts */
     for (let b = 0; b < 26000; b++) { const a = r() * 6.2832; blade(r() * N, r() * N, M.cos(a), M.sin(a), 0.10 + 0.22 * r() * r(), (0.03 + 0.08 * r()) * px, (r() - 0.5) * 1.6, (0.0030 + 0.0030 * r()) * px, M.floor(r() * 256), r() < 0.34 ? 190 + r() * 65 : r() * 70, 0.6 + 0.3 * r()); }
-    const cells = 27; for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
-      const cx = (i + 0.5 + (r() - 0.5) * 1.3) / cells * N, cz = (j + 0.5 + (r() - 0.5) * 1.3) / cells * N, tall = 0.36 + 0.64 * M.pow(r(), 1.1), dice = M.floor(r() * 256), dead = r() < 0.17 ? 0.8 : 0.12 + 0.22 * r(), foot = (0.035 + 0.085 * r()) * px, main = r() * 6.2832, one = 0.3 + 0.9 * r(), n = 34 + M.floor(r() * 30);
+    /* low turf, tuft beside tuft; and out of it, every foot or two, the tussocks (21-ground, g_tussock): a stool of many blades leaning out from its middle, a good head above the rest, all of one colour */
+    const stool = (cx, cz, tall, foot, n, lean, reach) => {
+      const dice = M.floor(r() * 256), dead = r() < 0.12 ? 0.75 : 0.06 + 0.16 * r(), main = r() * 6.2832, one = 0.5 * r(), slim = 1 + 0.5 * r();
       for (let b = 0; b < n; b++) {
-        const out = M.sqrt(r()), a0 = r() * 6.2832, a = a0 + (r() - 0.5) * 2.4; let wx = M.cos(a) + M.cos(main) * one, wz = M.sin(a) + M.sin(main) * one; const l = M.hypot(wx, wz) || 1; wx /= l; wz /= l;
-        blade(cx + M.cos(a0) * out * foot, cz + M.sin(a0) * out * foot, wx, wz, tall * (0.5 + 0.5 * r()) * (1 - 0.25 * out), (0.03 + 0.20 * r() * (0.35 + 0.75 * out)) * px, (r() - 0.5) * 1.5, (0.0030 + 0.0030 * r()) * px, M.max(0, M.min(255, dice + (r() - 0.5) * 60)), r() < dead ? 200 + r() * 55 : r() * 60, 0.6 + 0.34 * r());
+        const out = M.sqrt(r()), a0 = r() * 6.2832, a = a0 + (r() - 0.5) * 1.7; let wx = M.cos(a) + M.cos(main) * one, wz = M.sin(a) + M.sin(main) * one; const l = M.hypot(wx, wz) || 1; wx /= l; wz /= l;
+        const sx = M.cos(a0) * out * foot, sz = M.sin(a0) * out * foot / slim, c = M.cos(main), s = M.sin(main);
+        blade(cx + sx * c - sz * s, cz + sx * s + sz * c, wx, wz, tall * (0.55 + 0.45 * r()) * (1 - 0.42 * out * out), (0.03 + reach * r() * (0.35 + 0.75 * out)) * px, (r() - 0.5) * lean, (0.0028 + 0.0026 * r()) * px, M.max(0, M.min(255, dice + (r() - 0.5) * 50)), r() < dead ? 200 + r() * 55 : r() * 60, 0.6 + 0.34 * r());
       }
-    }
+    };
+    const low = 27; for (let j = 0; j < low; j++) for (let i = 0; i < low; i++) stool((i + 0.5 + (r() - 0.5) * 1.3) / low * N, (j + 0.5 + (r() - 0.5) * 1.3) / low * N, 0.16 + 0.22 * r(), (0.035 + 0.07 * r()) * px, 22, 1.5, 0.12);
+    const big = 12; for (let j = 0; j < big; j++) for (let i = 0; i < big; i++) { if (r() < 0.16) continue; const w = r(); stool((i + 0.5 + (r() - 0.5) * 0.8) / big * N, (j + 0.5 + (r() - 0.5) * 0.8) / big * N, 0.50 + 0.50 * r(), (0.10 + 0.17 * w * w) * px, 110 + M.floor(170 * w), 0.9, 0.22); }
     /* how deep a point lies below what stands around it: two runs of a running mean */
     const R = Math.round(0.07 * px), mean = new Float32Array(N * N), one = new Float32Array(N * N), w = 1 / (2 * R + 1);
     for (let j = 0; j < N; j++) { let m = 0; for (let i = -R; i <= R; i++) m += H[j * N + (i & q)]; for (let i = 0; i < N; i++) { one[j * N + i] = m * w; m += H[j * N + ((i + R + 1) & q)] - H[j * N + ((i - R) & q)]; } }

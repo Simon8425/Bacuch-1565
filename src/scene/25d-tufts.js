@@ -17,14 +17,14 @@
   /* leaves, flowering stalks, length (in heights of the stand), width in metres, lean at the foot
      for the heart and the rim, curl, weight, share of last year's straw, foot in metres */
   const KIND = [
-    { name: 'turf',      n: 56, culm: 0, L: [0.5, 1.45], W: [0.0040, 0.0068], lean: [0.10, 0.85], curl: 0.7, sag: 2.0, straw: 0.26, foot: 0.13 },
-    { name: 'meadow',    n: 54, culm: 0, L: [0.6, 1.75],  W: [0.0062, 0.0122], lean: [0.06, 0.72],  curl: 0.8, sag: 2.9, straw: 0.20, foot: 0.12 },
-    { name: 'cocksfoot', n: 48, culm: 1, L: [0.7, 1.8],   W: [0.0074, 0.0140], lean: [0.05, 0.66],  curl: 0.6, sag: 2.7, straw: 0.16, foot: 0.075 },
-    { name: 'hay',       n: 46, culm: 1, L: [0.55, 1.4],   W: [0.0048, 0.0090], lean: [0.06, 0.78], curl: 0.7, sag: 2.8, straw: 0.46, foot: 0.12 },
-    { name: 'lodged',    n: 56, culm: 0, L: [0.8, 1.9],   W: [0.0062, 0.0116], lean: [0.14, 0.82],  curl: 0.7, sag: 3.2, straw: 0.22, foot: 0.14 },
-    { name: 'fescue',    n: 51, culm: 1, L: [0.65, 1.45],   W: [0.0030, 0.0050], lean: [0.08, 0.85],  curl: 0.6, sag: 2.0, straw: 0.30, foot: 0.06 },
-    { name: 'trodden',   n: 56, culm: 0, L: [0.5, 1.5],   W: [0.0044, 0.0078], lean: [0.6, 1.40],  curl: 0.2, sag: 1.2, straw: 0.80, foot: 0.07 },
-    { name: 'straw',     n: 48, culm: 1, L: [0.6, 1.45],   W: [0.0040, 0.0076], lean: [0.10, 0.95],   curl: 0.4, sag: 1.8, straw: 0.72, foot: 0.12 },
+    { name: 'turf',      n: 56, culm: 0, L: [0.55, 1.45], W: [0.0032, 0.0056], lean: [0.12, 0.95], curl: 0.45, sag: 1.0, straw: 0.20, foot: 0.13 },
+    { name: 'meadow',    n: 54, culm: 0, L: [0.50, 1.30], W: [0.0046, 0.0086], lean: [0.03, 0.56],  curl: 0.34, sag: 0.95, straw: 0.13, foot: 0.085 },
+    { name: 'cocksfoot', n: 48, culm: 1, L: [0.55, 1.35], W: [0.0056, 0.0104], lean: [0.04, 0.62],  curl: 0.40, sag: 1.25, straw: 0.10, foot: 0.070 },
+    { name: 'hay',       n: 46, culm: 2, L: [0.50, 1.20], W: [0.0034, 0.0064], lean: [0.03, 0.46],  curl: 0.28, sag: 0.80, straw: 0.30, foot: 0.085 },
+    { name: 'lodged',    n: 56, culm: 0, L: [0.70, 1.55], W: [0.0044, 0.0082], lean: [0.16, 0.80],  curl: 0.50, sag: 1.90, straw: 0.16, foot: 0.11 },
+    { name: 'fescue',    n: 51, culm: 1, L: [0.60, 1.25], W: [0.0021, 0.0036], lean: [0.05, 0.80],  curl: 0.30, sag: 0.65, straw: 0.20, foot: 0.050 },
+    { name: 'trodden',   n: 56, culm: 0, L: [0.50, 1.50], W: [0.0036, 0.0066], lean: [0.60, 1.40],  curl: 0.20, sag: 1.2, straw: 0.72, foot: 0.07 },
+    { name: 'straw',     n: 46, culm: 2, L: [0.55, 1.30], W: [0.0030, 0.0058], lean: [0.08, 0.90],  curl: 0.35, sag: 1.2, straw: 0.74, foot: 0.09 },
   ];
 
   const dice = (s) => () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -97,7 +97,7 @@
 
   /* corners: t along, side, number of the blade, how much wider a coarse cut has to be */
   const shapes = () => {
-    const wt = (t) => (t > 0.995 ? 0 : (1 - Math.pow(t, 2.1)) * (0.62 + 0.38 * SK.smooth(0, 0.3, t))), cuts = [[0, 0.2, 0.42, 0.64, 0.84], [0, 0.36, 0.72], [0, 0.6], [0]];
+    const wt = (t) => (t > 0.995 ? 0 : (1 - Math.pow(t, 2.1)) * (0.62 + 0.38 * SK.smooth(0, 0.3, t))), cuts = [[0, 0.18, 0.36, 0.54, 0.72, 0.88], [0, 0.36, 0.72], [0, 0.6], [0]];
     const area = (ts) => ts.concat(1).reduce((s, t, i, a) => (i ? s + (t - a[i - 1]) * (wt(t) + wt(a[i - 1])) / 2 : 0), 0), full = area(cuts[0]);
     return cuts.map((ts, l) => {
       const v = [], i = [], more = full / area(ts) - 1;
@@ -116,11 +116,6 @@
   if (fAt(distance(uCamPos.xz, xz)) <= rank || offScreen(xz)) { drop(); return; }
   vec4 h1 = g_hash4(seed, 2u), h2 = g_hash4(seed, 3u);
   xz += (h1.xy - 0.5) * 0.13;
-  /* Seen from above a meadow lies in bands: crooked lines of tufts, a foot or two apart, that bend, run into one another and end. In one the blades lie
-     this way, in the next that way, as the last wind and rain left them; between the lines it is open down to straw, clover and dead leaves */
-  vec2 bandX = vec2(0.82, 0.57); float along_ = dot(xz, vec2(-bandX.y, bandX.x)), zig_ = abs(fract(along_ * 0.62 + g_noise(xz * 0.5 + 611.0) * 1.4) - 0.5) * 2.0;
-  float band_ = dot(xz, bandX) / 0.82 + (g_noise(xz * 0.27 + 601.0) - 0.5) * 4.6 + (zig_ - 0.5) * 0.80 + (g_noise(xz * 1.3 + 607.0) - 0.5) * 0.75, bandN = floor(band_), offLine = (fract(band_) - 0.5), lane_ = smoothstep(0.17, 0.30, abs(offLine) + (g_noise(xz * 2.6 + 617.0) - 0.5) * 0.16) * smoothstep(0.24, 0.40, g_noise(xz * 0.43 + 619.0)), onLine = 1.0 - lane_, handed = mod(bandN, 2.0) < 0.5 ? 1.0 : -1.0;
-  lane_ *= 1.0 - 0.6 * smoothstep(30.0, 60.0, distance(uCamPos.xz, xz)); onLine = 1.0 - lane_;
   if (g_inMap(xz) < 0.5) { drop(); return; }
   vec4 A = g_A(xz), B = g_B(xz), C = g_C(xz);
   float edge, crown, pg = g_pathGrass(xz, A, edge, crown), roadHalf = A.g * 4.0, roadD = A.r * 6.0, town = g_town(xz);
@@ -134,6 +129,11 @@
   /* in the closed wood grass stands in a few places where light falls, or not at all */
   cover = mix(cover, 0.9 * smoothstep(0.58, 0.68, g_noise(xz * 1.1 + 57.0)) * smoothstep(0.10, 0.70, g_W(xz).w), smoothstep(0.10, 0.34, B.g));
   if (h1.z >= cover) { drop(); return; }
+  /* tussock or turf. What stands about a tussock's foot belongs to it for the most part: it is drawn in, so the stool is thick and the turf round it thin */
+  vec2 off_; float R_, rk_ = g_tussockRank(C.g, 0.0); { vec2 s0_ = g_stand(xz).xy; if (s0_.y > 0.5 && s0_.y < 6.5) rk_ = g_tussockRank(C.g, s0_.x); }
+  vec4 K = (star || crown > 0.02 && h2.z > 0.75) ? vec4(-9.0) : g_tussock(xz, rk_, 1.5, off_, R_); bool tuss_ = K.x > 0.0;
+  if (!tuss_ && K.x > -8.0 && h2.z < 0.72) { tuss_ = true; vec2 to_ = off_ / 1.5; xz += to_ - off_; off_ = to_; K.x = max(1.0 - dot(off_, off_) / (R_ * R_), 0.02); if (g_A(xz).a * 4.0 - 1.0 < 0.02) { drop(); return; } }
+  float core_ = tuss_ ? sqrt(clamp(K.x, 0.0, 1.0)) : 0.0; vec2 way_ = tuss_ ? clamp(off_ / R_, vec2(-1.2), vec2(1.2)) : vec2(0.0);
   vec4 nz = g_noise4(xz / 3.1 + 11.0), np = g_noise4(xz / 0.95 + 5.0);
   GMeadow m = g_meadow(xz);
   vec2 gs; float y = g_height(xz, gs); vec3 R = vec3(xz.x, y, xz.y), ground = normalize(vec3(-gs.x, 1.0, -gs.y));
@@ -141,66 +141,68 @@
   if (grown <= 0.0) { drop(); return; }
 
   /* ---- how high the stand is ---- */
-  float tall = C.g, H = mix(0.075, 0.37, smoothstep(0.06, 0.90, tall));
+  float tall = C.g, Hs = g_swardHigh(tall);
   vec2 S = g_stand(xz + (h2.zw - 0.5) * 0.9).xy; float big = g_stand(xz).x; int kind = int(S.y + 0.5); if (kind == 0 || kind > 6) big = 0.0;
-  float standH = kind == 2 ? 0.62 : kind == 3 ? 0.44 : kind == 4 ? 0.38 : kind == 1 ? 0.34 : 0.2;
-  H = mix(H, standH, big * 0.9) * mix(0.66, 1.4, nz.r) * mix(0.82, 1.18, np.r) * mix(0.55, 1.24, onLine) * (1.0 - m.dry * 0.15);
+  float standH = kind == 2 ? 0.68 : kind == 3 ? 0.50 : kind == 4 ? 0.50 : kind == 1 ? 0.44 : 0.24;
+  Hs = mix(Hs, standH, big * 0.9) * mix(0.78, 1.28, nz.r) * (1.0 - m.dry * 0.12);
+  /* a tussock stands a good head above the turf between, highest in its middle; an uncut meadow is thick between them too */
+  float H = tuss_ ? Hs * mix(0.85, 1.55, K.y) * mix(0.55, 1.0, core_) : max(Hs * mix(mix(0.38, 0.66, np.r), 0.80, big * 0.8), 0.06);
 
-  /* ---- what it is: the kinds keep to drifts of a step or two across, a few strays among them ---- */
-  float q = np.g * 0.62 + nz.b * 0.28 + (h2.y - 0.5) * 0.34 + 0.05; int sort_;
-  if (big > 0.3 && h2.z < big) sort_ = kind == 1 ? (q < 0.55 ? 3 : 1) : kind == 2 ? 4 : kind == 3 ? (q < 0.5 ? 4 : 2) : kind == 4 ? (q < 0.6 ? 2 : 1) : kind == 5 ? 5 : 7;
-  else if (H < 0.13) sort_ = q < 0.66 ? 0 : q < 0.82 ? 5 : 1;
-  else sort_ = q < 0.24 + 0.16 * m.lush ? 4 : q < 0.52 ? 1 : q < 0.6 + 0.07 * m.lush ? 2 : q < 0.72 ? 3 : q < 0.9 - 0.2 * m.dry ? 5 : 7;
-  if (sort_ == 2) H *= 1.18; else if (sort_ == 5) H *= 0.84; else if (sort_ == 0) H *= 0.95;
+  /* ---- what it is: one kind to a tussock; and the kinds keep to drifts of some steps ---- */
+  float q = (tuss_ ? K.w : h2.y) * 0.56 + nz.b * 0.60 - 0.08; int sort_;
+  if (!tuss_) sort_ = H > 0.16 && big > 0.3 ? (h2.y < 0.6 ? 1 : 3) : h2.y < 0.80 ? 0 : 5;
+  else if (big > 0.3 && kind > 1) sort_ = kind == 2 ? (q < 0.6 ? 4 : 2) : kind == 3 ? (q < 0.45 ? 4 : 2) : kind == 4 ? (q < 0.65 ? 2 : 1) : kind == 5 ? 5 : (q < 0.5 ? 7 : 5);
+  else sort_ = q < 0.30 ? 1 : q < 0.46 ? 2 : q < 0.58 ? 3 : q < 0.70 ? 1 : q < 0.80 ? 5 : q < 0.92 - 0.12 * m.dry ? 4 : 7;
+  if (sort_ == 2) H *= 1.10; else if (sort_ == 5) H *= 0.80;
   float spread = 1.0;
-  /* last year's tufts, fallen outward into stars of straw, lie all through the sward between the green ones: more of them where it is dry */
-  bool old_ = !star && h2.x < mix(1.0, 0.07, onLine) + 0.12 * smoothstep(0.35, 0.65, nz.b * 0.6 + np.r * 0.4) + 0.10 * m.dry + 0.26 * smoothstep(1.7, 0.2, edge) && big < 0.5;
-  /* half of them are this year's: short broad blades lying flat on one another in stars, green, between the bands that stand */
-  bool flat_ = old_ && fract(h2.x * 41.0 + h1.w * 3.0) < mix(0.72, 0.25, smoothstep(0.35, 0.7, m.dry + 0.25 * smoothstep(1.4, 0.2, edge)));
+  /* last year's tufts lie flat between the green ones, straw on straw; half of them are this year's, short broad blades pressed to the ground */
+  bool old_ = !star && !tuss_ && h2.x < 0.08 + 0.14 * smoothstep(0.40, 0.68, nz.b * 0.6 + np.r * 0.4) + 0.16 * m.dry + 0.08 * smoothstep(1.2, 0.2, edge);
+  bool flat_ = old_ && fract(h2.x * 41.0 + h1.w * 3.0) < mix(0.62, 0.25, m.dry);
   if (star) { sort_ = 6; H = 0.07 + 0.09 * h1.w; }
-  else if (old_) { sort_ = 6; H = (0.060 + 0.070 * h1.w) * mix(0.6, 1.0, smoothstep(0.0, 0.4, edge)); spread = 1.3; }
+  else if (old_) { sort_ = 6; H = (0.070 + 0.080 * h1.w) * mix(0.6, 1.0, smoothstep(0.0, 0.4, edge)); spread = 1.3; }
   else {
-    if (invader || edge < 0.35) { if (sort_ == 2 || sort_ == 3 || sort_ == 4) sort_ = edge < 0.12 ? 0 : 1; }
-    H *= invader && edge < 0.05 ? 0.4 : mix(0.3, 1.0, smoothstep(0.0, 0.75, edge)); if (crown > 0.01) H = mix(0.06, 0.25, smoothstep(0.35, 1.0, crown) * smoothstep(0.25, 0.75, nz.b * 0.6 + np.r * 0.4));
-    H *= mix(1.0, 0.5, smoothstep(0.18, 0.5, A.b)); H = max(H, 0.045);
-    spread = mix(0.6, 1.0, smoothstep(-0.05, 0.5, edge));
+    if (invader) { sort_ = h2.y < 0.7 ? 0 : 5; H *= 0.55; }
+    /* beside the way it is trodden and nibbled, but a stool of grass that has got hold there stands its ground */
+    float hem_ = smoothstep(-0.10, 0.60, edge); H *= tuss_ ? mix(0.62, 1.0, hem_) : mix(0.50, 1.0, hem_);
+    if (crown > 0.01) H = tuss_ ? mix(0.12, 0.27, K.y) * mix(0.6, 1.0, core_) * mix(0.55, 1.0, smoothstep(0.25, 0.9, crown)) : mix(0.045, 0.09, np.r);
+    H *= mix(1.0, 0.45, smoothstep(0.18, 0.5, A.b)); H = max(H, 0.04);
   }
   /* where the ground breaks off before it, the sward hangs over the edge: long, uncut, bent down the bank */
   float slope_ = length(gs), lip = 0.0; vec2 fall_ = slope_ > 0.04 ? -gs / slope_ : vec2(0.0);
   if (slope_ > 0.04 && dB < 70.0) { vec2 no_; lip = smoothstep(0.55, 1.15, (y - g_height(xz + fall_ * 0.9, no_)) / 0.9) * (1.0 - smoothstep(0.95, 1.5, slope_)); }
   H = mix(H, max(H, 0.24) * 1.25, lip);
-  H *= mix(0.78, 1.2, h1.w); H *= grown;
+  H *= mix(0.84, 1.16, h1.w); H *= grown;
   H *= smoothstep(0.2, 0.75, distance(uCamPos, R + vec3(0.0, min(H, max(uCamPos.y - y, 0.0)) * 0.8, 0.0)));
   if (H < 0.02) { drop(); return; }
   /* fewer tufts farther off, so each is broader */
   float swell = min(pow(1.0 / max(f, 0.002), 0.5), 4.0); spread *= mix(1.0, swell, 0.75);
 
   /* ---- how it is combed: neighbours lie one way, in slow swirls, as wind and rain have laid them ---- */
-  vec2 windDir = normalize(uWind.xy + vec2(1e-4)); float comb = nz.g * 9.0 + np.b * 2.4;
-  vec2 flow = normalize(vec2(cos(comb), sin(comb)) * 0.55 + windDir * 0.35 + (bandX * 0.62 + vec2(-bandX.y, bandX.x) * (zig_ > 0.5 ? 0.75 : -0.35)) * handed * 1.15);
-  float laid = (sort_ == 4 ? 0.75 : sort_ == 2 ? 0.28 : sort_ == 7 ? 0.5 : 0.3) * mix(0.75, 1.5, nz.a) * smoothstep(0.05, 0.22, H);
-  float gust = g_gust(xz, uTime), calm = 1.0 - smoothstep(14.0, 46.0, dB), stiff = smoothstep(0.05, 0.3, H);
-  vec2 lean = flow * laid + (windDir * (gust * 0.26 - 0.05) + vec2(-windDir.y, windDir.x) * sin(uTime * 1.1 + h1.w * 17.0) * 0.016) * stiff * uWind.z * calm;
+  vec2 windDir = normalize(uWind.xy + vec2(1e-4)); float comb = nz.g * 9.0 + np.b * 1.2;
+  vec2 flow = normalize(vec2(cos(comb), sin(comb)) * 0.8 + windDir * 0.6 + 1e-4);
+  float laid = (sort_ == 4 ? 0.55 : sort_ == 2 ? 0.22 : 0.18) * mix(0.6, 1.5, nz.a) * smoothstep(0.05, 0.22, H);
+  float gust = g_gust(xz, uTime), calm = 1.0 - smoothstep(40.0, 80.0, dB), stiff = smoothstep(0.05, 0.3, H);
+  vec2 lean = flow * laid + (windDir * (gust * 0.30 - 0.06) + vec2(-windDir.y, windDir.x) * sin(uTime * 1.1 + h1.w * 17.0) * 0.016) * stiff * uWind.z * calm;
+  /* out from the middle of the stool, the farther the lower */
+  lean += way_ * 0.46 * smoothstep(0.06, 0.2, H);
   /* on a slope each blade still grows up towards the sky, and its own weight bends it downhill */
   lean += fall_ * (0.55 * smoothstep(0.22, 0.8, slope_) + 1.25 * lip);
   /* it parts about one's legs */
   { vec2 leg = xz - uCamPos.xz; float d = length(leg); lean += leg / max(d, 0.05) * 0.8 * smoothstep(0.85, 0.25, d) * (1.0 - smoothstep(2.1, 2.6, uCamPos.y - y)); }
   float phase = mod(uTime * 2.7 + dot(xz, vec2(2.1, 1.3)), 6.28318530718), shake = 0.02 * (0.35 + gust) * stiff * uWind.z * (1.0 - smoothstep(4.0, 12.0, dB));
 
-  /* ---- colour: one family of greens, the drifts a little warmer or cooler ---- */
-  vec3 col = m.tone;
-  if (big > 0.0) col = g_leafTone(m, vec2(big, float(kind)));
-  float l_ = dot(col, vec3(0.3, 0.6, 0.1)); vec3 own = sort_ == 2 || sort_ == 4 ? vec3(0.90, 1.09, 0.42) : sort_ == 5 ? vec3(1.0, 1.04, 0.54) : sort_ == 3 || sort_ == 7 ? vec3(1.12, 1.0, 0.46) : vec3(0.98, 1.06, 0.42);
-  col = mix(col, own * l_, 0.3) * mix(0.9, 1.12, h2.w) * mix(0.9, 1.1, np.a) * (1.0 + (gust - 0.45) * 0.14 * stiff);
-  /* and no tuft is quite the green of the next: one olive, one fresh yellow green, one blue with wax, one gone to straw */
-  { float f_ = fract(h1.z * 7.13 + h2.w * 3.7); vec3 kin = f_ < 0.30 ? vec3(1.02, 1.03, 0.54) : f_ < 0.56 ? vec3(0.96, 1.07, 0.46) : f_ < 0.82 ? vec3(0.86, 1.07, 0.56) : vec3(1.44, 0.94, 0.60) * 1.15; col = mix(col, kin * l_, 0.50); }
+  /* ---- colour: slow drifts over the meadow (m.tone), and every tussock its own: fresh, yellow green, olive, blue with wax, one here and there gone to straw ---- */
+  vec3 col = m.tone; if (big > 0.0) col = g_leafTone(m, vec2(big, float(kind)));
+  float l_ = dot(col, vec3(0.3, 0.6, 0.1)), f_ = tuss_ ? K.z : fract(h1.z * 7.13 + h2.w * 3.7);
+  vec3 kin = f_ < 0.34 ? vec3(0.72, 1.10, 0.27) : f_ < 0.62 ? vec3(0.86, 1.07, 0.29) : f_ < 0.80 ? vec3(0.96, 1.03, 0.36) : f_ < 0.93 ? vec3(0.68, 1.10, 0.40) : mix(vec3(0.98, 1.03, 0.38), vec3(1.36, 0.97, 0.46) * 1.12, smoothstep(0.15, 0.7, m.dry + 0.15));
+  col = mix(col / max(l_, 1e-4), kin, 0.62) * mix(0.052, l_, 0.7) * (tuss_ ? mix(0.88, 1.16, fract(K.z * 17.0)) : 0.94) * mix(0.93, 1.08, h2.w) * mix(0.92, 1.10, np.a) * (1.0 + (gust - 0.5) * 0.20 * stiff);
+  if (sort_ == 7) col = mix(col, vec3(0.150, 0.132, 0.060), 0.35);
   if (star) col = mix(col, vec3(0.15, 0.138, 0.06), 0.4);
-  if (old_) col = flat_ ? col * vec3(1.22, 1.20, 0.94) : mix(col, vec3(0.160, 0.130, 0.068) * (0.75 + 0.5 * h1.w), 0.78);
+  if (old_) col = flat_ ? col * 1.10 : mix(col, vec3(0.138, 0.120, 0.058) * (0.75 + 0.5 * h1.w), 0.78);
 
-  /* the shadow of the neighbours: how far the sun gets down into the stand from the side */
-  /* the tuft next door on the side of the sun; and every few steps a thicker clump that lays its shade over all that is behind it */
-  float lying0 = dB < 34.0 ? g_tuftShade(xz, uSunDir, H * 1.1) * (1.0 - smoothstep(20.0, 34.0, dB)) : 0.0, clump0 = g_tuftShade(xz / 2.7 + 37.0, uSunDir, 0.30) * (1.0 - smoothstep(60.0, 95.0, dB));
-  float deep = smoothstep(0.08, 0.34, H), turn_ = h1.w * 43.0 + h2.x * 6.2832; vec2 gxz = ground.xz; float plant_ = floor(h2.w * 5.999), what = float(sort_) * 6.0 + plant_ + (flat_ ? 100.0 : 0.0), dryness = m.dry, hue = h2.z;
+  /* the shade of the tussock next door on the side of the sun: over low turf a long way, on a stool only over its foot */
+  float lying0 = g_tussockShade(xz, uSunDir, rk_, Hs, H * (tuss_ ? 0.55 : 0.2)), clump0 = lying0;
+  float deep = smoothstep(0.08, 0.34, H), turn_ = h1.w * 43.0 + h2.x * 6.2832; vec2 gxz = ground.xz; float plant_ = floor(fract(h2.w * 7.0 + h1.w * 3.0) * 5.999), what = float(sort_) * 6.0 + plant_ + (flat_ ? 100.0 : 0.0), dryness = m.dry, hue = h2.z;
 `;
 
   const BLADE = `
@@ -248,10 +250,10 @@
   /* a tall stand is dark at the foot; short turf has little above it */
   ao = mix(1.0, ao, mix(0.55, 1.0, deep));
 
-  float l0 = dot(col, vec3(0.3, 0.6, 0.1)); vec3 c0 = col * (0.74 + 0.54 * fract(dice * 29.0)) * mix(vec3(0.95, 1.02, 0.94), vec3(1.07, 0.99, 1.0), fract(dice * 5.0));
-  if (straw) c0 = mix(c0, vec3(0.178, 0.146, 0.078) * (0.65 + 0.6 * dice), 0.86);
+  float l0 = dot(col, vec3(0.3, 0.6, 0.1)); vec3 c0 = col * (0.82 + 0.36 * fract(dice * 29.0)) * mix(vec3(0.93, 1.02, 0.92), vec3(1.09, 0.99, 1.0), fract(dice * 5.0));
+  if (straw) c0 = mix(c0, vec3(0.160, 0.140, 0.066) * (0.65 + 0.6 * dice), 0.86);
   else if (culm) c0 = mix(c0 * 1.1, vec3(0.2, 0.172, 0.078), 0.35 + 0.5 * t);
-  else if (spike) c0 = mix(col * 1.1, mix(vec3(0.2, 0.162, 0.088), vec3(0.15, 0.108, 0.066), step(0.6, hue)), 0.72) * (0.8 + 0.4 * dice);
+  else if (spike) c0 = mix(col * 1.1, mix(vec3(0.18, 0.154, 0.078), vec3(0.140, 0.114, 0.062), step(0.6, hue)), 0.72) * (0.8 + 0.4 * dice);
   else {
     /* pale sheath at the foot, full green in the middle, some tips burnt */
     c0 *= mix(vec3(1.06, 0.9, 0.82), vec3(1.0), smoothstep(0.0, 0.35, t));
@@ -270,11 +272,11 @@
 
   vec3 lie = vec3(gxz.x, sqrt(max(1.0 - dot(gxz, gxz), 0.0)), gxz.y);
   /* a tuft is round: its far side from the sun lies in its own shade */
-  vec2 sunWay = normalize(uSunDir.xz + vec2(1e-4)), bodyAt = (foot + c.xz * 0.8) / max(0.16 * spread, 0.05); float lit_ = dot(bodyAt, sunWay);
+  vec2 sunWay = normalize(uSunDir.xz + vec2(1e-4)), bodyAt = (foot + c.xz * 0.8) / max(0.16 * spread, 0.05); bodyAt = mix(bodyAt, way_ * 1.35 + bodyAt * 0.35, step(0.01, dot(way_, way_))); float lit_ = dot(bodyAt, sunWay);
   float self_ = (1.0 - smoothstep(-0.9, 0.5, lit_)) * (1.0 - smoothstep(0.55, 1.05, c.y / H)) * deep;
   vPos = pos;
   vNormal = normalize(n + sd * side * 0.55);
-  vGround = normalize(lie + vec3(bodyAt.x, 0.0, bodyAt.y) * 0.16);
+  vGround = normalize(lie + vec3(bodyAt.x, 0.0, bodyAt.y) * 0.30);
   vColor = c0;
   vData = vec4(side, mix(0.16, 1.0, ao) * (1.0 - 0.2 * self_), (culm || spike ? 0.18 : straw ? 0.2 : 0.46) * smoothstep(-0.1, 0.5, t), mix(0.7, 0.94, max(apart * 0.75, fine_)));
   /* The sun reaches into a stand only so far. What stands in it: the way its light has come down through the blades, the tuft next door on the side of the sun,
@@ -288,7 +290,7 @@
 
   SK.TUFTS = {
     BLADES, LODS, KIND, library, shapes, cut: CUT, plant: PLANT, blade: BLADE, help: HELP,
-    keep: [['float', 'what'], ['float', 'H'], ['float', 'spread'], ['float', 'turn_'], ['vec2', 'lean'], ['float', 'phase'], ['float', 'shake'], ['float', 'swell'], ['vec3', 'col'], ['vec2', 'gxz'], ['float', 'deep'], ['float', 'dryness'], ['float', 'hue'], ['float', 'lying0'], ['float', 'clump0']],
+    keep: [['float', 'what'], ['float', 'H'], ['float', 'spread'], ['float', 'turn_'], ['vec2', 'lean'], ['float', 'phase'], ['float', 'shake'], ['float', 'swell'], ['vec3', 'col'], ['vec2', 'gxz'], ['float', 'deep'], ['float', 'dryness'], ['float', 'hue'], ['float', 'lying0'], ['float', 'clump0'], ['vec2', 'way_']],
     none: 'gl_Position = vec4(0.0, 0.0, 2.0, 1.0); vPos = vec3(0.0); vNormal = vec3(0.0, 1.0, 0.0); vGround = vec3(0.0, 1.0, 0.0); vColor = vec3(0.0); vData = vec4(0.0); vMore = vec2(0.0)',
   };
 })();

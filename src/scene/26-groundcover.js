@@ -129,7 +129,7 @@ ${prologue.code}
     const src = VS_CARPET(G), cut = '  float t = aBlade.x, side = aBlade.y;', from = src.indexOf('  vec3 col = mix(m.tone'), to = src.indexOf('  col = mix(col * 0.88'), lift = /  pos\.y \+= (bloom .*);\n/;
     const tail = src.slice(from, to) + `
   if (bloom) col = h2.x < 0.56 ? vec3(0.72, 0.52, 0.035) : vec3(0.62, 0.62, 0.52);
-  float lift = ${src.match(lift)[1]}, lying = bloom ? 0.0 : g_tuftShade(xz, uSunDir, mix(0.1, 0.34, smoothstep(0.1, 0.8, C.g)));
+  float lift = ${src.match(lift)[1]}, lying = bloom ? 0.0 : g_tussockShade(xz, uSunDir, g_tussockRank(C.g, 0.0), g_swardHigh(C.g), 0.03);
   float flags = (leaf ? 1.0 : 0.0) + (bloom ? 2.0 : 0.0), turn_ = atan(dir.y, dir.x), h1y = h1.y; vec2 gxz = ground.xz;`;
     const body = src.slice(src.indexOf(cut), from).replace(lift, '  pos.y += lift;\n') + src.slice(to).replace(/  if \(bloom\) col = .*\n/, '').replace('  col = mix(col * 0.88', '  if (!bloom) col = mix(col * 0.88').replace(/  float lying = .*\n/, '');
     return halves(G, src, CELL, cut, [['float', 'flags'], ['vec3', 'P1'], ['vec3', 'P2'], ['float', 'turn_'], ['float', 'wide'], ['float', 'lift'], ['vec3', 'col'], ['vec2', 'gxz'], ['float', 'lying'], ['float', 'h1y']], tail, {
@@ -163,8 +163,8 @@ void main(){ vCell = aCell; vBase = aCell.w; vec2 q = vec2(float(gl_VertexID & 1
      what makes a meadow read as one skin of growth when you look down on it: very short fine
      grass lying every way, with drifts of clover and other small round leaves, thick enough
      that the soil only peeps through. Only near the eye; a few triangles a leaf. */
-  const CARPET = { name: 'carpet', casts: 6, kmax: 5600, d0: 4.4, exp: 1.75, floor: 0.02, range: 30, lods: [5.5, 1e9], tall: 0.3 };
-  const carpetShapes = () => [[0, 0.34, 0.68], [0, 0.55]].map((ts) => { const v = [], i = []; strip(v, i, ts, 0); return { v, i }; });
+  const CARPET = { name: 'carpet', casts: 6, kmax: 10500, d0: 4.4, exp: 1.75, floor: 0.02, range: 30, lods: [5.5, 1e9], tall: 0.3 };
+  const carpetShapes = () => [[0, 0.28, 0.56, 0.80], [0, 0.55]].map((ts) => { const v = [], i = []; strip(v, i, ts, 0); return { v, i }; });
   const VS_CARPET = (G) => `
 ${HEAD(G)}
 void main(){
@@ -179,6 +179,10 @@ void main(){
   float cover = max(C.r * pg, smoothstep(-0.06, 0.14, edge) * step(0.03, C.r)) * (1.0 - smoothstep(0.2, 0.6, B.r)) * (1.0 - 0.45 * smoothstep(0.35, 0.95, B.g)) * (1.0 - 0.75 * smoothstep(0.3, 0.8, B.a)) * (1.0 - smoothstep(0.25, 0.55, A.b));
   cover *= mix(1.0, smoothstep(0.50, 0.68, g_noise(xz * 1.1 + 57.0) * 0.75 + g_noise(xz * 4.3 + 9.0) * 0.25) * smoothstep(0.08, 0.65, g_W(xz).w), smoothstep(0.10, 0.34, B.g));      /* in the closed wood blades stand together where a little light falls; strewn one by one over the needles they were stubble */
   if (h1.z >= cover || g_rim(xz) < 0.03) { drop(); return; }
+  /* a tussock is thick to its foot: hardly anything lives under it */
+  { vec2 a_; float R_; if (h2.w * 0.999 < 0.8 && g_tussockIn(xz, g_tussockRank(C.g, 0.0), 1.0, a_, R_).x > 0.15) { drop(); return; } }
+  /* fine grass too comes up in small tufts, five or ten blades from one foot. Each for itself they stood on the bare earth like chives */
+  vec2 q_ = xz / 0.115, c_ = floor(q_); vec4 hc = g_hash4(uvec2(ivec2(c_) + 65536), 27u); vec2 from_ = xz - (c_ + 0.5 + (hc.xy - 0.5) * 0.7) * 0.115; bool lone = h2.w * 0.999 > 0.86; if (!lone) xz -= from_ * (0.62 + 0.24 * hc.z);
   vec2 gs;
   float y = g_height(xz, gs);
   vec3 R = vec3(xz.x, y, xz.y);
@@ -192,9 +196,9 @@ void main(){
   /* drifts of clover and small round-leaved herbs among the fine grass */
   float drift = g_noise(xz * 1.9 + 31.0) * 0.62 + g_noise(xz * 5.7 + 7.0) * 0.38;
   bool leaf = drift > 0.6 && h2.x < 0.24 + smoothstep(0.6, 0.76, drift) * 0.56 && B.g < 0.12 && h2.y < smoothstep(4.0, 11.0, dB);      /* from nearby they were green coins: there the modelled herbs stand */
-  float len = 0.05 + 0.1 * h1.w * h1.w + 0.035 * C.g * h1.w;
-  float wide = mix(0.0048, 0.0098, h2.y);
-  float droop = 0.4 + 0.52 * h2.z;
+  float len = (0.044 + 0.096 * h1.w * h1.w + 0.06 * C.g * h1.w) * mix(0.75, 1.35, hc.w);
+  float wide = mix(0.0030, 0.0066, h2.y * h2.y);
+  float droop = clamp(0.22 + 0.55 * h2.z + (lone ? 0.2 : length(from_) * 4.0), 0.2, 0.92);
   if (leaf) { len = 0.02 + 0.03 * h1.w; wide = len * (0.72 + 0.45 * h2.y); droop = 0.86 + 0.1 * h2.z; }
   /* a few small flower heads over the turf: yellow and white, thicker in some drifts */
   float bloomy = smoothstep(0.58, 0.8, g_noise(xz * 0.72 + 131.0));
@@ -206,8 +210,8 @@ void main(){
   float swell = min(pow(1.0 / max(f, 0.01), 0.55), 5.0);
   wide = max(wide * (leaf ? min(swell, 2.6) : swell), dB * uPixel * 0.9);
 
-  float a = h2.w * 6.2832;
-  vec2 dir = vec2(cos(a), sin(a));
+  float a = h2.w * 43.7;
+  vec2 dir = normalize(vec2(cos(a), sin(a)) * 0.55 + (lone ? vec2(0.0) : from_ / 0.05) + 1e-4);
   vec2 windDir = normalize(uWind.xy + vec2(1e-4));
   vec2 sway = windDir * (g_gust(xz, uTime) * 0.05 + sin(uTime * 1.4 + h1.w * 17.0) * 0.006) * len * uWind.z;
   vec3 d3 = vec3(dir.x, 0.0, dir.y);
@@ -221,13 +225,13 @@ void main(){
   vec3 sd = vec3(-dir.y, 0.0, dir.x);
   vec3 n = normalize(cross(sd, tg));
   if (dot(n, uCamPos - (R + c)) < 0.0) n = -n;
-  float wt = t > 0.995 ? 0.0 : leaf ? pow(sin(3.14159 * clamp(t * 0.82 + 0.1, 0.0, 1.0)), 0.5) : 1.0 - t * t * 0.72;
+  float wt = t > 0.995 ? 0.0 : leaf ? pow(sin(3.14159 * clamp(t * 0.82 + 0.1, 0.0, 1.0)), 0.5) : (1.0 - pow(t, 1.8)) * (0.7 + 0.3 * smoothstep(0.0, 0.3, t));
   vec3 pos = R + c + sd * (side * wide * 0.5 * wt);
   pos.y += bloom ? 0.07 + 0.09 * h2.y + 0.05 * C.g : leaf ? 0.008 + 0.03 * h1.y * h1.y : -0.006;
 
-  vec3 col = mix(m.tone, vec3(0.052, 0.098, 0.030), h1.x * 0.45) * (0.88 + 0.36 * h2.x);
-  if (!leaf && h2.z > 0.5) col = mix(col, vec3(0.150, 0.122, 0.064) * (0.7 + 0.6 * h1.y), 0.78);
-  if (leaf) col = mix(col, vec3(0.072, 0.138, 0.040), 0.62) * (0.9 + 0.34 * h1.y);
+  vec3 col = mix(m.tone, vec3(0.070, 0.092, 0.026), 0.25 + h1.x * 0.45) * (0.90 + 0.24 * h2.x);
+  if (!leaf && h2.z > mix(0.86, 0.58, max(smoothstep(0.5, -0.1, edge), m.dry * 0.7))) col = mix(col, vec3(0.122, 0.106, 0.052) * (0.7 + 0.5 * h1.y), 0.72);
+  if (leaf) col = mix(col, vec3(0.062, 0.104, 0.030), 0.62) * (0.9 + 0.30 * h1.y);
   col = mix(col * 0.88, col * 1.24 + vec3(0.01, 0.015, 0.0), smoothstep(0.0, 0.9, t));
   if (bloom) col = h2.x < 0.56 ? vec3(0.72, 0.52, 0.035) : vec3(0.62, 0.62, 0.52);
 
@@ -236,7 +240,7 @@ void main(){
   vGround = ground;
   vColor = col;
   float up = smoothstep(0.0, 0.8, t);
-  float lying = bloom ? 0.0 : g_tuftShade(xz, uSunDir, mix(0.1, 0.34, smoothstep(0.1, 0.8, C.g)));
+  float lying = bloom ? 0.0 : g_tussockShade(xz, uSunDir, g_tussockRank(C.g, 0.0), g_swardHigh(C.g), 0.03);
   vData = vec4(side, bloom ? 1.0 : leaf ? mix(0.34, 1.0, up) : mix(0.12, 1.0, up * (0.6 + 0.4 * up)), bloom ? 0.2 : 0.42 * up, bloom ? 0.85 : leaf ? 0.45 : 0.62);
   vMore = vec2((bloom ? 1.0 : leaf ? mix(0.72, 1.0, h1.y) : mix(0.56, 1.0, up)) * (1.0 - 0.74 * lying), leaf ? 0.74 : 0.84);
   gl_Position = uViewProj * vec4(pos, 1.0);
@@ -311,7 +315,7 @@ void main(){
   float reach = droop * 0.8, rise = 1.0 - droop * droop * 0.5;
   vec3 P1 = vec3(0.0, H * 0.72, 0.0) + d3 * H * reach * 0.14, P2 = d3 * H * reach + vec3(0.0, H * rise, 0.0);
   P2.xz += sway; P1.xz += sway * 0.3;
-  float clump0 = g_tuftShade(xz / 2.7 + 37.0, uSunDir, 0.30);
+  float clump0 = g_tussockShade(xz, uSunDir, 0.6, 0.42, 0.1);
   float t0 = aBlade.x, side = aBlade.y;
   float t = leaf ? t0 : t0 < 0.74 ? t0 / 0.74 * headAt : headAt + (t0 - 0.74) / 0.26 * (1.0 - headAt);
   vec3 c = P1 * (2.0 * (1.0 - t) * t) + P2 * (t * t);
@@ -406,10 +410,10 @@ void main(){
   SKSurface s;
   s.P = vPos; s.N = N; s.Ng = Ng;
   /* a pale midrib down the middle, darker edges */
-  s.albedo = sk_green(vColor, 0.92) * mix(vec3(1.0, 1.05, 0.95), vec3(1.02, 1.04, 0.98), smoothstep(4.0, 22.0, length(vPos - uCamPos))) * (0.96 + 0.1 * (1.0 - smoothstep(0.04, 0.42, abs(vData.x))));
+  s.albedo = vColor * (0.96 + 0.1 * (1.0 - smoothstep(0.04, 0.42, abs(vData.x))));
   /* further off one looks along the sward, into its own shade between the blades: it sinks to a deeper,
      duller olive with distance (references: 64 67 29 near, 68 72 36 at sixty metres) */
-  { float off = smoothstep(7.0, 38.0, length(vPos - uCamPos)); s.albedo = mix(s.albedo, mix(s.albedo, vec3(dot(s.albedo, vec3(0.3, 0.6, 0.1))) * vec3(0.70, 1.08, 0.36), 0.25) * 0.8, off); }
+  { float off = smoothstep(7.0, 38.0, length(vPos - uCamPos)); s.albedo = mix(s.albedo, mix(s.albedo, vec3(dot(s.albedo, vec3(0.3, 0.6, 0.1))) * vec3(0.90, 1.04, 0.36), 0.25) * 0.9, off); }
   s.ao = vData.y; s.rough = vMore.y; s.metal = 0.0; s.thin = vData.z;
   sk_plate(s, vMore.x, 4);
 }`;
@@ -687,7 +691,7 @@ void main(){
         cells.flags[c] = grass; cells.thin[c] = thin; cells.lo[c] = grass ? lo : 0; cells.hi[c] = grass ? hi : 0;
       }
       /* where scanned clumps stand (27a), the blades only fill between and behind them */
-      GRASS.halves = halfGrass(G); GRASS.rows = 64; GRASS.tufts = SK.TUFTS.library(gl); TALL.halves = halfTall(G); TALL.rows = 360; CARPET.halves = halfCarpet(G); CARPET.rows = 120; TUFT.halves = halfTuft(G); TUFT.rows = 160;
+      GRASS.halves = halfGrass(G); GRASS.rows = 64; GRASS.tufts = SK.TUFTS.library(gl); TALL.halves = halfTall(G); TALL.rows = 360; CARPET.halves = halfCarpet(G); CARPET.rows = 160; TUFT.halves = halfTuft(G); TUFT.rows = 160;
       { const S = sieves(G); GRASS.sieve = S.grass; CARPET.sieve = S.carpet; TALL.sieve = S.tall; TUFT.sieve = S.tufts; GRASS.thin = CARPET.thin = cells.thin; }
       const grass = makeField(gl, engine, GRASS, VS_GRASS(G), SK.TUFTS.shapes(), cells, 1);
       const wide = (() => { const q = WIDE / CELL, a = Math.ceil(nx / q), b = Math.ceil(nz / q), w = { size: WIDE, nx: a, nz: b, flags: new Uint8Array(a * b), lo: new Float32Array(a * b).fill(1e9), hi: new Float32Array(a * b).fill(-1e9) };

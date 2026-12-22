@@ -622,9 +622,9 @@ void main(){
     /* the sun's part of it: where blades are drawn into the shadow map, the map alone says what is in their shade, or the ground near by is shaded twice. Beyond, this takes over */
     swardSun = swardShade * (1.0 - sk_grassCast(dist)), swardNear = swardShade * sk_grassNear(dist);
   if (swardShade > 0.02) {
-    float tuft_t = g_tuftShade(xz, uSunDir, mix(0.1, 0.34, smoothstep(0.1, 0.8, tall))), cast_t = tuft_t * swardSun;
+    float tuft_t = g_tussockShade(xz, uSunDir, g_tussockRank(tall, 0.0), g_swardHigh(tall), 0.0), cast_t = tuft_t * swardSun;
     float far_ = smoothstep(3.5, 9.0, dist);
-    shadow *= 1.0 - 0.78 * cast_t; shadow *= 1.0 - 0.5 * swardSun * g_tuftShade(xz / 2.7 + 37.0, uSunDir, 0.30);
+    shadow *= 1.0 - 0.78 * cast_t;
     s.ao *= 1.0 - 0.3 * tuft_t * swardNear;
     /* and little daylight of any kind gets down between the stems: the foot of a sward is dark */
     float foot_ = swardNear * (1.0 - far_ * 0.7) * (0.45 + 0.55 * smoothstep(0.15, 0.7, tall));
@@ -813,17 +813,17 @@ void main(){
       vec4 tuft_ = textureLod(uFloorB, vec3(p_ / 6.0 + off_, uSward), lod_), knot = g_noise4(p_ * 0.9 + 3.0);
       float rel_ = at_ / (0.36 + 0.36 * knot.r), in_ = clamp(smoothstep(0.12, 1.05, rel_) * 0.75 + (tuft_.a - 0.5) * 0.95 + 0.06, 0.0, 1.0), along_ = pow(1.0 - clamp(V.y, 0.0, 1.0), 3.0), gust_ = g_gust(p_, uTime), d_ = clamp((tuft_.r - 0.5) * (1.0 + 0.35 * lod_) + 0.5 + (knot.g - 0.5) * 0.5, 0.0, 1.0);
       vec3 leaf_ = g_leafTone(m_, S_), head_ = g_headTone(m_, S_); float l_ = dot(leaf_, vec3(0.3, 0.6, 0.1));
-      vec3 kin_ = mix(mix(vec3(0.84, 1.07, 0.58), vec3(0.96, 1.07, 0.46), smoothstep(0.12, 0.34, d_)), mix(vec3(1.04, 1.03, 0.54), vec3(1.46, 0.95, 0.60), smoothstep(0.66, 0.90, d_)), smoothstep(0.34, 0.62, d_));
+      vec3 kin_ = mix(mix(vec3(0.72, 1.09, 0.44), vec3(0.80, 1.08, 0.29), smoothstep(0.10, 0.30, d_)), mix(vec3(1.00, 1.03, 0.36), vec3(1.42, 0.95, 0.52), smoothstep(0.74, 0.96, d_)), smoothstep(0.38, 0.66, d_));
       float sear_ = smoothstep(0.40, 0.72, g_noise(xz / 11.0 + 97.0) * 0.5 + g_noise(xz / 3.4 + 13.0) * 0.3 + m_.dry * 0.35);      /* whole drifts of it have gone pale and dry */
-      leaf_ = mix(leaf_, kin_ * l_, 0.38) * mix(vec3(1.06, 0.98, 0.94), vec3(1.26, 1.02, 0.84), sear_) * (0.80 + 0.40 * knot.b) * mix(0.56, 1.44, in_) * (1.0 + (gust_ - 0.6) * (crop_ ? 0.30 : 0.18) * smoothstep(0.1, 0.3, H_));
+      leaf_ = mix(leaf_, kin_ * l_, 0.62) * mix(vec3(1.06, 0.98, 0.94), vec3(1.26, 1.02, 0.84), sear_) * (0.80 + 0.40 * knot.b) * mix(0.56, 1.44, in_) * (1.0 + (gust_ - 0.6) * (crop_ ? 0.30 : 0.18) * smoothstep(0.1, 0.3, H_));
       /* last year's blades among them, and what has run to seed above them */
       leaf_ = mix(leaf_, vec3(0.160, 0.130, 0.068) * mix(0.55, 1.15, in_), smoothstep(0.15, 0.85, tuft_.g + (sear_ - 0.35) * 0.45) * 0.74);
       float ripe_ = crop_ ? 0.25 + 0.75 * in_ : smoothstep(0.5, 1.1, rel_) * (0.14 + 0.55 * along_) * (0.35 + 1.0 * knot.a) * smoothstep(0.14, 0.40, H_);
       vec3 col_ = mix(leaf_, head_, clamp(ripe_, 0.0, 0.92));
       /* the flowers of a drift, as single heads while they can be told apart, then as a blush */
       if (gC_.b > 0.02 && !crop_) { int sp_ = int(g_Cn(xz).a * 7.97); vec3 fl_ = sp_ == 0 || sp_ == 5 ? vec3(0.5, 0.5, 0.44) : sp_ == 1 ? vec3(0.1, 0.16, 0.5) : sp_ == 2 ? vec3(0.5, 0.05, 0.02) : sp_ == 4 ? vec3(0.26, 0.12, 0.36) : vec3(0.5, 0.36, 0.03); float dots_ = smoothstep(0.80, 0.88, g_noise(p_ * 9.7 + 91.0)); col_ = mix(col_, fl_, gC_.b * smoothstep(0.5, 0.9, rel_) * smoothstep(0.40, 0.8, g_noise(xz * 0.9 + 77.0)) * mix(0.04, dots_ * 0.6, near_)); }
-      SKSurface s; s.P = vPos + Ng * at_ * H_; s.Ng = Ng; s.N = normalize(Ng * 1.4 + V * 0.5 + vec3(knot.r - 0.5, 0.0, knot.b - 0.5) * 0.6); s.albedo = sk_green(col_, 0.92);
-      { float off_ = smoothstep(7.0, 38.0, dist); s.albedo = mix(s.albedo, mix(s.albedo, vec3(dot(s.albedo, vec3(0.3, 0.6, 0.1))) * vec3(0.70, 1.08, 0.36), 0.25) * 0.8, off_); }
+      SKSurface s; s.P = vPos + Ng * at_ * H_; s.Ng = Ng; s.N = normalize(Ng * 1.4 + V * 0.5 + vec3(knot.r - 0.5, 0.0, knot.b - 0.5) * 0.6); s.albedo = col_;
+      { float off_ = smoothstep(7.0, 38.0, dist); s.albedo = mix(s.albedo, mix(s.albedo, vec3(dot(s.albedo, vec3(0.3, 0.6, 0.1))) * vec3(0.90, 1.04, 0.36), 0.25) * 0.9, off_); }
       s.rough = 0.95; s.metal = 0.0; s.thin = 0.3 * in_; s.ao = mix(0.22, 1.0, in_);
       sk_plate(s, mix(0.22, 1.0, in_) * (1.0 - clamp(hid_, 0.0, 1.0) * K_swardHid) * K_swardSun, 4); return;
     }
@@ -872,18 +872,19 @@ void main(){
     float rim_ = clamp(smoothstep(-0.5, -0.05, edge) * (1.0 - smoothstep(0.05, 0.55, edge)) * (1.0 - soil) + crown * 0.7, 0.0, 1.0), st_ = dist < 24.0 ? smoothstep(0.34, 0.72, dry_ * 0.5 + small_ * 0.5 + mid_ * 0.2) : 0.0;
     int top_ = -1;      /* the layer that shows here; below nought: lay them all, as close by */
     if (dist > 4.2) { vec2 cell_ = gl_FragCoord.xy + uGrain; dice1 = dither; dice2 = fract(dither * 7.13 + fract(52.9829189 * fract(dot(cell_.yx, vec2(0.06711056, 0.00583715))))); float d3 = fract(dice2 * 3.7 + dither), d4 = fract(dice2 * 5.3 + dither * 2.0), d5 = fract(dice2 * 9.1 + dither * 3.0);
-      top_ = thin_ > dice1 ? (showing(st_ * 0.75) > d3 ? 5 : 4) : showing(rim_ * 0.85) > d3 ? 3 : showing(stony * 0.75) > d4 ? 2 : showing(tread * 0.85) > d5 ? 1 : 0; }
+      top_ = thin_ > dice1 ? (showing(st_ * 0.38) > d3 ? 5 : 4) : showing(rim_ * 0.85) > d3 ? 3 : showing(stony * 0.75) > d4 ? 2 : showing(tread * 0.85) > d5 ? 1 : 0; }
     if (top_ == 0 || (top_ < 0 && sward_ < 0.96)) { g = scanAt(bed_ ? 103.0 : uScanL.x, bed_ ? 2.0 : uScanZ.x * 1.15, p, dx, dy); g.c *= bed_ ? vec3(mix(0.90, 1.12, smoothstep(0.35, 0.7, broad_))) : mix(vec3(0.98, 1.09, 1.16), vec3(1.26, 1.40, 1.48), smoothstep(0.35, 0.7, broad_)); g.r = 0.95; if (bed_) { g.n *= 1.05; float l0_ = dot(g.c, vec3(0.3, 0.6, 0.1)); g.c *= pow(clamp(l0_ / 0.155, 0.4, 1.9), 0.35); } }
     /* trodden and dusty where feet go most, crumbled beside it, washed-out stones in drifts */
     if (top_ == 1 || (top_ < 0 && tread > 0.06)) { Scan d = scanAt(105.0, 2.0, p, dx, dy); d.n *= 0.75; d.c *= vec3(0.90, 1.0, 1.12); if (top_ > 0) g = d; else g = scanOver(g, d, tread * 0.85); }
     if (top_ == 2 || (top_ < 0 && stony > 0.06)) { Scan d = scanAt(uScanL.w, uScanZ.w * 0.75, p, dx, dy); d.c = mix(vec3(dot(d.c, vec3(0.3, 0.6, 0.1))), d.c, 0.6) * vec3(0.74, 0.64, 0.50); d.n *= 0.95; d.o = mix(d.o, 1.0, 0.1); if (top_ > 0) g = d; else g = scanOver(g, d, stony * 0.75); }
     if (top_ == 3 || (top_ < 0 && rim_ > 0.05)) { Scan d = scanAt(107.0, ZP, p, dx, dy); d.c *= 0.95; if (top_ > 0) g = d; else g = scanOver(g, d, rim_ * 0.85); }
     /* under the sward: low turf over dark earth, last year's straw in the dry places; its green is the green of the blades above it */
-    if (top_ == 5) { g = scanAt(107.0, ZP, p, dx, dy); g.c *= 0.72; }
+    if (top_ == 5) { g = scanAt(107.0, ZP, p, dx, dy); float q_ = dot(g.c, vec3(0.3, 0.6, 0.1)); g.c = mix(g.c, q_ * vec3(1.12, 1.0, 0.56), 0.75) * 0.62; }
     else if (top_ == 4 || (top_ < 0 && sward_ > 0.05)) {
-      Scan d = scanAt(uScanL2.x, uScanZ2.x, p, dx, dy); float l_ = dot(d.c, vec3(0.3, 0.6, 0.1)) / 0.07; d.c = mix(d.c * vec3(1.0, 0.8, 0.9), tone_ * l_, 0.8) * 0.58;
-      if (top_ < 0 && st_ > 0.1) { Scan e = scanAt(107.0, ZP, p, dx, dy); e.c *= 0.72; d = scanOver(d, e, st_ * 0.75); }
-      { float l1_ = dot(d.c, vec3(0.3, 0.6, 0.1)), lack_ = 1.0 - smoothstep(0.45, 1.0, sward_); d.c = mix(d.c, vec3(1.18, 0.98, 0.68) * mix(0.105, l1_ * 1.5, 0.55), 0.80 * lack_); }
+      Scan d = scanAt(uScanL2.x, uScanZ2.x, p, dx, dy); float l_ = dot(d.c, vec3(0.3, 0.6, 0.1)) / 0.07; d.c = mix(d.c * vec3(1.0, 0.8, 0.9), tone_ * vec3(0.90, 1.03, 0.80) * l_, 0.88) * 0.64;
+      if (dist < 40.0) { vec2 a_; float R_, k_ = g_tussockIn(xz, g_tussockRank(gC_.g, 0.0), 1.0, a_, R_).x; d.c *= mix(1.12, 0.60, smoothstep(-0.05, 0.55, k_)); }      /* the turf between the tussocks is open to the light, the floor under one is not */
+      if (top_ < 0 && st_ > 0.1) { Scan e = scanAt(107.0, ZP, p, dx, dy); { float q_ = dot(e.c, vec3(0.3, 0.6, 0.1)); e.c = mix(e.c, q_ * vec3(1.12, 1.0, 0.56), 0.75) * 0.62; } d = scanOver(d, e, st_ * 0.38); }
+      { float l1_ = dot(d.c, vec3(0.3, 0.6, 0.1)), lack_ = 1.0 - smoothstep(0.30, 0.72, sward_); d.c = mix(d.c, vec3(1.18, 0.98, 0.68) * mix(0.105, l1_ * 1.5, 0.55), 0.80 * lack_); }
       if (top_ > 0) g = d; else g = scanMix(g, d, thin_);
     }
     /* Earth that is walked on every day is not rubble: feet, hooves and rain have pressed it to one smooth warm skin, and the stones show only in drifts where the skin is worn through or the wheels have
