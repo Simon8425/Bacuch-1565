@@ -1,5 +1,7 @@
 # Bacúch 1565
 
+> **This branch is an unfinished move to WebGPU.** What works, what does not and how to run it on Windows: [WEBGPU.md](WEBGPU.md). The text below still describes the WebGL2 version on `main`.
+
 A medieval village in the Kingdom of Hungary, 1565, rendered in real time in the browser. The renderer is its own: WebGL2 with a Rust core compiled to WebAssembly. No Unity, no Unreal, no three.js.
 
 ![The valley at dawn](screenshots/valley-morning.jpg)

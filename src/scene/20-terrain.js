@@ -992,7 +992,7 @@ void main(){
     if (uOccOn > 0.5) { float wd_ = smoothstep(0.2, 0.55, sk_occ(xz).r); c_ = mix(c_, dot(c_, vec3(0.3, 0.6, 0.1)) * vec3(0.64, 0.54, 0.41), wd_ * 0.8); }
     /* the fine relief of the mesh keeps its shape under the picture's own */
     c_ = mix(c_, mix(vec3(0.036, 0.0275, 0.0165) * (0.75 + 0.5 * mid_), c_ * 0.85, clear_), pud_);
-    albedo = mix(albedo, c_, real_); N = normalize(mix(N, normalize(N_ + (N - Ng) * 0.0), real_)); N = normalize(mix(N, vec3(0.0, 1.0, 0.0), pud_ * 0.985 * real_)); b.z = mix(b.z, mix(mix(mix(0.94, g.r, silt_), 0.74, smoothstep(0.35, 1.0, mire_)), 0.055, pud_), real_); b.w = mix(b.w, mix(0.45, 1.0, g.o), real_);
+    albedo = mix(albedo, c_ * vec3(0.88, 0.89, 0.91), real_); N = normalize(mix(N, normalize(N_ + (N - Ng) * 0.0), real_)); N = normalize(mix(N, vec3(0.0, 1.0, 0.0), pud_ * 0.985 * real_)); b.z = mix(b.z, mix(mix(mix(0.94, g.r, silt_), 0.74, smoothstep(0.35, 1.0, mire_)), 0.055, pud_), real_); b.w = mix(b.w, mix(0.45, 1.0, g.o), real_);
   }
   float rooty_ = 0.0;      /* where a root lies: it is wood, not a bank of earth */
   if (floor_ > 0.004) {
@@ -1221,7 +1221,7 @@ void main(){
     update(ctx) { if (self.ground) self.ground.follow(ctx.camera.renderPos, ctx.sunDir, ctx.fresh, ctx.groundReady); },
     build(ctx) {
       const { gl, engine } = ctx, G = SK.GROUND, M = G.MAP, N = M.w;
-      const program = new SK.Program(gl, VS_PATCH(G), FS_LIT(G), 'terrain'), ground = sheets(gl, G); self.ground = ground;
+      const program = new SK.Program(gl, VS_PATCH(G), FS_LIT(G), 'terrain'), ground = sheets(gl, G); self.ground = ground; SK.sheets = ground;
       ctx.groundReady = () => { SK.scans.bind(8, 9); for (const u of [14, 15]) { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); } };
       const depth = new SK.Program(gl, VS_PATCH(G), 'in vec3 vPos; void main(){}', 'terrain-depth');
       const farProgram = new SK.Program(gl, VS_FAR, FS_FAR, 'far-hills');

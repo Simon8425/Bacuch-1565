@@ -197,7 +197,8 @@
     }
   };
 
-  SK.createTextures = async (gl, size, progress) => {
+  SK.createTextures = async (size, progress) => {
+    const G = SK.gpu;
     const bytes = Uint8Array.from(atob(SK.wasmBase64), (c) => c.charCodeAt(0));
     const module = await WebAssembly.compile(bytes);
     const url = URL.createObjectURL(new Blob([`(${worker.toString()})()`], { type: 'text/javascript' }));
@@ -205,27 +206,15 @@
     const FOL = 512, layers = SK.MATERIALS.length, cells = SK.FOLIAGE.length;
     const levels = Math.log2(size) + 1, folLevels = Math.log2(FOL) + 1;
 
-    const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-    const make = (internal, s, depth, mips, wrap) => {
-      const t = gl.createTexture();
-      gl.activeTexture(gl.TEXTURE15);
-      gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
-      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, mips, internal, s, s, depth);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, wrap);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, wrap);
-      if (aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(16, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
-      return t;
-    };
-    const albedo = make(gl.SRGB8_ALPHA8, size, layers, levels, gl.REPEAT);
-    const surface = make(gl.RGBA8, size, layers, levels, gl.REPEAT);
-    const foliage = make(gl.SRGB8_ALPHA8, FOL, cells, folLevels, gl.CLAMP_TO_EDGE);
+    const make = (format, s, depth, mips) => G.texture({ width: s, height: s, layers: depth, format, mips, render: true });
+    const albedo = make('rgba8unorm-srgb', size, layers, levels);
+    const surface = make('rgba8unorm', size, layers, levels);
+    const foliage = make('rgba8unorm-srgb', FOL, cells, folLevels);
 
     /* the skin of the straw roofs (tools/slama.py): colour and height, then slope, gaps and roughness */
     const reedJob = Promise.all(['a', 'b'].map((n) => fetch(`assets/slama_${n}.webp`).then((r) => { if (!r.ok) throw new Error('assets/slama_' + n + '.webp is missing'); return r.blob(); }).then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })))).then((pics) => {
-      const t = gl.createTexture(), K = gl.TEXTURE_2D_ARRAY, W = pics[0].width, H = pics[0].height; gl.activeTexture(gl.TEXTURE15); gl.bindTexture(K, t); gl.texStorage3D(K, 12, gl.RGBA8, W, H, 2); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      pics.forEach((p, i) => { gl.texSubImage3D(K, 0, 0, 0, i, W, H, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); p.close(); }); gl.generateMipmap(K); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.REPEAT]]) gl.texParameteri(K, k, v); if (aniso) gl.texParameterf(K, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 16); gl.bindTexture(K, null); return t; });
+      const W = pics[0].width, H = pics[0].height, t = G.texture({ width: W, height: H, layers: 2, format: 'rgba8unorm', mips: Math.min(12, G.mipCount(W, H)), render: true });
+      pics.forEach((p, i) => { G.picture(t, p, i); p.close(); }); G.generateMips(t); return t; });
 
     /* the pictures of the pack, as blobs the workers can decode */
     const assets = SK.assets || {};
@@ -267,16 +256,12 @@
           const m = e.data;
           if (m.error) { reject(new Error(`texture ${m.job} ${m.id}: ${m.error}`)); return; }
           if (!m.ready) {
-            gl.activeTexture(gl.TEXTURE15);
             if (m.job === 'material') {
-              gl.bindTexture(gl.TEXTURE_2D_ARRAY, albedo);
-              gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, m.id, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, m.albedo);
-              gl.bindTexture(gl.TEXTURE_2D_ARRAY, surface);
-              m.mips.forEach((data, lv) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, lv, 0, 0, m.id, size >> lv, size >> lv, 1, gl.RGBA, gl.UNSIGNED_BYTE, data));
+              G.upload(albedo, m.albedo, size, size, m.id);
+              m.mips.forEach((data, lv) => G.upload(surface, data, size >> lv, size >> lv, m.id, lv));
               SK.textureTimes[SK.MATERIALS[m.id].name] = Math.round(m.ms);
             } else {
-              gl.bindTexture(gl.TEXTURE_2D_ARRAY, foliage);
-              m.levels.forEach((data, lv) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, lv, 0, 0, m.id, FOL >> lv, FOL >> lv, 1, gl.RGBA, gl.UNSIGNED_BYTE, data));
+              m.levels.forEach((data, lv) => G.upload(foliage, data, FOL >> lv, FOL >> lv, m.id, lv));
               SK.textureTimes['card ' + SK.FOLIAGE[m.id]] = Math.round(m.ms);
             }
             done++;
@@ -291,12 +276,10 @@
     URL.revokeObjectURL(url);
     await Promise.all(SK.MATERIALS.filter((m) => m.pic).map(async (m) => {
       const r = await fetch(m.pic); if (!r.ok) throw new Error(m.pic + ' is missing'); const p = await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none', resizeWidth: size, resizeHeight: size }), flat = new Uint8Array(size * size * 4); for (let i = 0; i < flat.length; i += 4) { flat[i] = flat[i + 1] = 128; flat[i + 2] = 230; flat[i + 3] = 170; }
-      gl.activeTexture(gl.TEXTURE15); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.bindTexture(gl.TEXTURE_2D_ARRAY, albedo); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, m.layer, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); p.close();
-      gl.bindTexture(gl.TEXTURE_2D_ARRAY, surface); for (let lv = 0; lv < levels; lv++) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, lv, 0, 0, m.layer, size >> lv, size >> lv, 1, gl.RGBA, gl.UNSIGNED_BYTE, flat.subarray(0, (size >> lv) * (size >> lv) * 4));
+      G.picture(albedo, p, m.layer); p.close();
+      for (let lv = 0; lv < levels; lv++) G.upload(surface, flat.subarray(0, (size >> lv) * (size >> lv) * 4), size >> lv, size >> lv, m.layer, lv);
     }));
-    gl.activeTexture(gl.TEXTURE15);
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, albedo); gl.generateMipmap(gl.TEXTURE_2D_ARRAY);      /* the surfaces brought their smaller pictures along */
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+    G.generateMips(albedo);      /* the surfaces brought their smaller pictures along */
     unpackPlants();
     /* the pictures are on the graphics chip now: let the pack's text go */
     if (SK.assets) SK.assets = { materials: SK.assets.materials, unpacked: true };

@@ -153,13 +153,10 @@
         for (const r of roles) for (const k of r.kinds) for (const l of k.levels) {
           const o = l.obj;
           o.visible = l.n > 0;
-          o.instanceCount = l.n;
+          drawn += l.n * l.tris;
+          engine.setInstances(o, l.data, l.n);
           /* the list is already culled: a box about the eye keeps the renderer drawing it */
           o.bounds = bounds;
-          drawn += l.n * l.tris;
-          if (!l.n) continue;
-          gl.bindBuffer(gl.ARRAY_BUFFER, o.instances);
-          gl.bufferData(gl.ARRAY_BUFFER, l.data.subarray(0, l.n * 20), gl.DYNAMIC_DRAW);
         }
       };
 

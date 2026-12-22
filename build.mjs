@@ -17,18 +17,16 @@ const out = resolve(option('--out') || join(root, 'index.html'));
 const list = (n) => (option(n) || '').split(',').filter(Boolean);
 const without = list('--without'), only = list('--only');
 const js = (dir) => readdirSync(dir).filter((f) => f.endsWith('.js')).sort().map((f) => join(dir, f));
-const core = js(join(root, 'src', 'core'));
+/* the files of the earlier WebGL2 renderer stay in the tree for reference, out of the page */
+const OLD = /^(01-gl|06a-|06b-|06c-|06e-|06g-|07-lighting|07b-|07c-|07d-|08-renderer|09-post|09a-)/;
+const core = js(join(root, 'src', 'core')).filter((f) => !OLD.test(basename(f)));
+/* the WebGPU engine; it goes in before the first core file that needs it (05-textures) */
+const gpu = js(join(root, 'src', 'gpu')), needsGpu = core.findIndex((f) => basename(f) >= '05');
+core.splice(needsGpu, 0, ...gpu);
 const main = core.filter((f) => basename(f) === '99-main.js');
 const scene = js(join(root, 'src', 'scene')).filter((f) => !without.some((w) => basename(f).includes(w)) && (!only.length || only.some((w) => basename(f).includes(w))));
 if (option('--extra')) scene.push(resolve(option('--extra')));
 const files = [...core.filter((f) => !main.includes(f)), ...scene, ...main];
-
-// One place for light (src/core/07b-evaluate.js): a material that looks at a shadow map, the sun, the sky or the air by itself is refused.
-const OWN_LIGHT = /\b(uShadowMap|uShadowZ|uShadowView|uIrradiance|uSunColor|uAirSum|uAirLift|uFogTint|uFogSun|sk_shadow(?:Fast|Looks|Taps)?|sk_farSun|sk_crest|sk_ambient|sk_airLight|sk_surface(?:Shadowed)?|sk_fog|sk_screenAO|sk_cloud|sk_canopy|sk_pinholes)\b/;
-for (const file of js(join(root, 'src', 'scene'))) {
-  const code = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' ')), at = code.split('\n').findIndex((l) => OWN_LIGHT.test(l));
-  if (at >= 0) throw new Error(`${basename(file)}:${at + 1} works out light by itself (${OWN_LIGHT.exec(code.split('\n')[at])[0]}): call evaluateLighting, sk_sunlight or sk_skylight instead`);
-}
 
 const wasm = readFileSync(join(root, 'rust', 'kernel.wasm')).toString('base64');
 const light = readFileSync(join(root, 'rust-light', 'kernel.wasm')).toString('base64');

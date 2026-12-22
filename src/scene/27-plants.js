@@ -788,7 +788,7 @@ void main(){
   vec3 p = turn * aPos * aI1.x;
   int kind = int(aParams.x * 255.0 + 0.5);
   float w = aParams.y * uSway;
-  vec3 drift = vec3(0.0); vMoved = vec2(0.0);
+  vec3 drift = vec3(0.0);
   if (w > 0.0) {
     vec2 windDir = normalize(uWind.xy + vec2(1e-4));
     float gust = g_gust(aI0.xz, uTime);
@@ -828,7 +828,7 @@ ${SK.GLSL_DESK}
 ${SK.GLSL_FRAME}
 uniform sampler2D uGN; uniform mediump sampler2DArray uAlbedo;
 uniform float uTaps;
-in vec2 vMoved;
+in vec3 vMoved;
 ${SK.GLSL_PLATES_LIVE}
 ${SK.GLSL_GREENS}
 in vec3 vPos; in vec3 vNormal; in vec2 vUv; in vec3 vColor; in float vAo; flat in int vKind; flat in float vLayer; flat in vec2 vTurn; flat in vec2 vShare;

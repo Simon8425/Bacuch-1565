@@ -4,28 +4,49 @@
 (() => {
   'use strict';
   const SK = window.SK;
+  /* two photographs a scan: the colour, and five grey pictures one above another (slope x, slope y, roughness, height, how open). A = colour and height, B = the rest */
   const JOIN = `
-precision highp float; uniform sampler2D uC, uS; uniform float uWhich; out vec4 o;
-void main(){ ivec2 p = ivec2(gl_FragCoord.xy); int n = textureSize(uC, 0).x; vec4 g; for (int i = 0; i < 5; i++) { float v = texelFetch(uS, ivec2(p.x, p.y + i * n), 0).r; if (i < 3) g[i] = v; else if (i == 3 && uWhich < 0.5) g.a = v; else if (i == 4 && uWhich > 0.5) g.a = v; }
-  if (uWhich > 0.5) { o = g; return; } vec3 c = texelFetch(uC, p, 0).rgb; o = vec4(mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)), g.a); }`;
-  const load = async (gl, file, painted = []) => {
+@group(0) @binding(0) var tC: texture_2d<f32>;
+@group(0) @binding(1) var tS: texture_2d<f32>;
+struct O { @location(0) a: vec4f, @location(1) b: vec4f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let q = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return vec4f(q * 2.0 - 1.0, 0.0, 1.0); }
+@fragment fn fs(@builtin(position) at: vec4f) -> O {
+  let p = vec2i(at.xy); let n = i32(textureDimensions(tC).x);
+  var g: array<f32, 5>;
+  for (var i = 0; i < 5; i++) { g[i] = textureLoad(tS, vec2i(p.x, p.y + i * n), 0).r; }
+  let c = textureLoad(tC, p, 0).rgb;
+  let lin = select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
+  return O(vec4f(lin, g[3]), vec4f(g[0], g[1], g[2], g[4]));
+}`;
+  const load = async (file, painted = []) => {
+    const G = SK.gpu;
     const res = await fetch(file); if (!res.ok) throw new Error(`${file} is missing`);
     const buf = await res.arrayBuffer(), len = new DataView(buf).getUint32(0, true), meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len))), N = meta.side, n = meta.scans.length, all = n + painted.length, base = 4 + len;
     const open = (r) => createImageBitmap(new Blob([new Uint8Array(buf, base + r[0], r[1])], { type: 'image/webp' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-    const aniso = gl.getExtension('EXT_texture_filter_anisotropic'), make = (f) => { const t = gl.createTexture(), K = gl.TEXTURE_2D_ARRAY; gl.activeTexture(gl.TEXTURE15); gl.bindTexture(K, t); gl.texStorage3D(K, Math.log2(N) + 1, f, N, N, all); gl.texParameteri(K, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(K, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(K, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(K, gl.TEXTURE_WRAP_T, gl.REPEAT); if (aniso) gl.texParameterf(K, aniso.TEXTURE_MAX_ANISOTROPY_EXT, (SK.sown && SK.sown('sharp') ? 16 : 10)); gl.bindTexture(K, null); return t; };
-    const A = make(gl.SRGB8_ALPHA8), B = make(gl.RGBA8), p = new SK.Program(gl, SK.GLSL_FULLSCREEN_VS, JOIN, 'scans-join'), vao = gl.createVertexArray(), fbo = gl.createFramebuffer(), T = [0, 1].map(() => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST); return t; });
+    const mips = Math.log2(N) + 1;
+    const make = (format) => G.texture({ width: N, height: N, layers: all, format, mips, render: true, label: file });
+    const A = make('rgba8unorm-srgb'), B = make('rgba8unorm');
+    const module = G.module(JOIN, 'scans-join');
+    const pipe = G.device.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba8unorm-srgb' }, { format: 'rgba8unorm' }] } });
     const pictures = meta.scans.map((s) => Promise.all([open(s.c), open(s.s)]));
     for (let i = 0; i < n; i++) {
-      const pair = await pictures[i]; gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      for (const k of [0, 1]) { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, T[k]); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, pair[k]); pair[k].close(); }
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, N, N); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.bindVertexArray(vao); p.use().set('uC', 0).set('uS', 1);
-      for (const [w, t] of [[0, A], [1, B]]) { gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t, 0, i); p.set('uWhich', w); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+      const [c, sm] = await pictures[i];
+      const T = [c, sm].map((m) => { const t = G.texture({ width: m.width, height: m.height, format: 'rgba8unorm', render: true }); G.picture(t, m); m.close(); return t; });
+      const enc = G.device.createCommandEncoder();
+      const layer = (tex) => ({ view: tex.createView({ dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1, baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store' });
+      const pass = enc.beginRenderPass({ colorAttachments: [layer(A), layer(B)] });
+      pass.setPipeline(pipe); pass.setBindGroup(0, G.device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: T[0].createView() }, { binding: 1, resource: T[1].createView() }] }));
+      pass.draw(3); pass.end(); G.queue.submit([enc.finish()]);
+      T.forEach((t) => t.destroy());
     }
-    gl.bindVertexArray(null); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fbo); for (const k of [0, 1]) { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, null); gl.deleteTexture(T[k]); }
-    painted.forEach((q, i) => { const two = q.paint(N); gl.activeTexture(gl.TEXTURE15); [A, B].forEach((t, k) => { gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, n + i, N, N, 1, gl.RGBA, gl.UNSIGNED_BYTE, two[k]); }); meta.scans.push({ name: q.name, size: q.size }); });
-    gl.activeTexture(gl.TEXTURE15); for (const t of [A, B]) { gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); } gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); gl.enable(gl.DEPTH_TEST);
+    painted.forEach((q, i) => { const two = q.paint(N); [A, B].forEach((t, k) => G.upload(t, two[k], N, N, n + i)); meta.scans.push({ name: q.name, size: q.size }); });
+    G.generateMips(A); G.generateMips(B);
     const at = {}; meta.scans.forEach((s, i) => { at[s.name] = { layer: i, size: s.size }; });
-    return { A, B, at, names: meta.scans, bind(unitA, unitB) { gl.activeTexture(gl.TEXTURE0 + unitA); gl.bindTexture(gl.TEXTURE_2D_ARRAY, A); gl.activeTexture(gl.TEXTURE0 + unitB); gl.bindTexture(gl.TEXTURE_2D_ARRAY, B); } };
+    const keen = SK.sown && SK.sown('sharp') ? 16 : 10, wrap = (t) => G.wrapTexture(t, { array: true, wrap: 'repeat', aniso: keen });
+    const a = wrap(A), b = wrap(B);
+    /* by unit, as the scene's shaders expect them (08-gl) */
+    const bind = (u1, u2) => { const gl = G.engine.gl; [[u1, A], [u2, B]].forEach(([u, t]) => { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D_ARRAY, gl.adopt(t, gl.TEXTURE_2D_ARRAY, { aniso: keen })); }); };
+    return { A: a, B: b, at, names: meta.scans, bind };
   };
   /* Six metres of meadow seen from straight above, tuft by tuft and blade by blade, for the grass far off (20-terrain.js, "the standing sward").
      First picture: how high it stands at each point (alpha). Second: the dice of the tuft, dead straw or living leaf, how far up its blade, how deep among the others */
@@ -58,12 +79,12 @@ void main(){ ivec2 p = ivec2(gl_FragCoord.xy); int n = textureSize(uC, 0).x; vec
     for (let i = 0; i < N * N; i++) { A[i * 4 + 3] = Math.min(255, H[i] * 255); B[i * 4 + 3] = Math.max(0, Math.min(255, 255 * (0.62 + (H[i] - mean[i]) * 1.5))); }
     return [A, B];
   };
-  SK.loadScans = async (gl) => {
-    SK.scans = await load(gl, 'assets/scans.bin');
+  SK.loadScans = async () => {
+    SK.scans = await load('assets/scans.bin');
     /* the floor of the woods, at full size, in two stacks of its own: its numbers start at a hundred */
-    SK.floorScans = await load(gl, 'assets/floor.bin', [{ name: 'sward', size: 6, paint: sward }]);
+    SK.floorScans = await load('assets/floor.bin', [{ name: 'sward', size: 6, paint: sward }]);
     /* the scanned stones' own pictures: one to a stone, laid on by its own uv (tools/rocks/photopack.py) */
-    SK.stoneScans = await load(gl, 'assets/stones.bin');
+    SK.stoneScans = await load('assets/stones.bin');
     const say = (list, from) => list.map((s, i) => `const float S_${s.name} = ${i + from}.0, Z_${s.name} = ${s.size.toFixed(2)};`).join('\n');
     SK.GLSL_SCANS = say(SK.scans.names, 0) + '\n' + say(SK.floorScans.names, 100);
   };

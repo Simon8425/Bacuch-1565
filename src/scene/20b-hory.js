@@ -13,13 +13,11 @@ layout(location = 2) in vec4 aLies;    /* wood, plough, bare rock, how much sky 
 layout(location = 3) in vec4 aSun;     /* sun by day, in the evening, in the morning; height in a strip of tree tops, 0 on the ground itself */
 uniform mat4 uViewProj; uniform vec3 uHour;
 out vec3 vPos; out vec2 vLean; out vec4 vLies; out float vSun, vTop;
-void main(){ vPos = aPos * vec3(2.0, 0.125, 2.0); vLean = aLean; vLies = aLies; vSun = dot(aSun.xyz, uHour); vTop = aSun.w; gl_Position = uViewProj * vec4(vPos, 1.0); gl_Position.z = gl_Position.w * 0.9999866; }`;
+void main(){ vPos = aPos * vec3(2.0, 0.125, 2.0); vLean = aLean; vLies = aLies; vSun = dot(aSun.xyz, uHour); vTop = aSun.w; gl_Position = uViewProj * vec4(vPos, 1.0); }`;
   const FS = `
 ${SK.GLSL_FRAME}
 ${SK.GLSL_LIGHTING}
-${SK.GLSL_MOUNTAIN_LIGHT}
 in vec3 vPos; in vec2 vLean; in vec4 vLies; in float vSun, vTop;
-out vec4 outColor;
 float h2(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
 /* A wooded slope across a valley: row over row of tree tops, each before the foot of the next. Laid out by the direction from the village and by height, so it stands still when one walks. x: how light, y: which tree */
@@ -70,7 +68,8 @@ void main(){
   { float s0 = exp2(floor(log2(max(px, 0.4) * 2.5))), t_ = clamp(log2(max(px, 0.4) * 2.5 / s0), 0.0, 1.0); vec2 q = vPos.xz; float a_ = n2(q / s0) * 0.55 + n2(q / s0 * 0.41 + 5.0) * 0.45, b_ = n2(q / (2.0 * s0)) * 0.55 + n2(q / (2.0 * s0) * 0.41 + 5.0) * 0.45, n_ = mix(a_, b_, t_); grass *= 0.62 + 0.76 * n_; alp *= 0.66 + 0.68 * n_; grass = mix(grass, vec3(0.024, 0.036, 0.015), 0.8 * smoothstep(0.72, 0.80, n2(q / 13.0 + 31.0) * 0.6 + n2(q / 47.0 + 3.0) * 0.4)); }
   vec3 a = mix(mix(grass, alp, hole), tree * 1.25, wood);
   float hollow = 1.0 - 0.18 * smoothstep(0.45, 0.9, cut);
-  outColor = vec4(sk_mountain(a, vPos, N, vSun, vLies.w * hollow, lit_, wood), 1.0);
+  /* what the mountain is: the engine lights it and lays the air before it. lit_ is how light each crown stands over the dark between them */
+  sk_write(a * mix(1.0, 0.45 + 0.85 * lit_, wood), 1.0, N, 0.0, 0, 0.97, 0.0, vSun, vLies.w * hollow * mix(1.0, 0.45 + 0.55 * lit_, wood), vPos);
 }`;
   SK.module({
     name: 'mountains', label: 'the mountains', order: 11,
@@ -98,6 +97,7 @@ void main(){
           if (on) { gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE); gl.bindVertexArray(null); }
         },
       };
+      engine.addCustom({ name: 'mountains', late: true, draw: (frame) => SK.MOUNTAINS.draw(frame) });
     },
   });
 })();

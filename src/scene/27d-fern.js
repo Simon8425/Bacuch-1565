@@ -101,7 +101,7 @@ void main(){
 }`;
   const FS = (G) => `
 ${SK.GLSL_FRAME}
-in vec2 vMoved;
+in vec3 vMoved;
 ${SK.GLSL_PLATES_LIVE}
 uniform mediump sampler2DArray uFrondC, uFrondN; uniform float uTaps;
 in vec3 vPos; in vec3 vAlong; in vec3 vAcross; in vec3 vUp_; in vec2 vUv; in float vAo; flat in vec4 vOwn; flat in vec2 vFade;

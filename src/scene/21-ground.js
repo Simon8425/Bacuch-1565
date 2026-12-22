@@ -324,6 +324,7 @@
       G.letGrow = (list) => { for (const p of list) rank.push(p); };
       G.rankAt = (x, z) => { const i = Math.round(x + 640), j = Math.round(z + 640); return i < 0 || j < 0 || i > 1279 || j > 1279 ? 0 : RK[j * 1280 + i] / 255; };
       G.finish = () => {
+        G.finished = true;
         SK.wearLate(G, N, STEP, X0);
         for (const p of rank) {
           const R = p.r + 0.8;

@@ -38,7 +38,7 @@ bool gone(vec2 uv, float lod, float bias){ float l = clamp(lod + bias, 0.0, 6.9)
   const FS = `
 ${SK.GLSL_DESK}
 ${SK.GLSL_FRAME}
-in vec2 vMoved;
+in vec3 vMoved;
 ${SK.GLSL_PLATES_LIVE}
 ${CUT}
 in vec3 vPos; in vec3 vN; in vec2 vUv; in float vAo; flat in float vLeaf; flat in vec3 vOwn; flat in vec2 vFade; in float vHigh, vShade; in vec4 vBody; uniform float uTaps;
@@ -161,7 +161,7 @@ void main(){ if (vLeaf > 0.5 && (gone(vUv, lod_(vUv), -0.5) || vHigh > 1.8 && sk
           const cam = frame.camPos, vp = frame.viewProj, now = [cam[0], cam[1], cam[2], vp[3], vp[7], vp[11]]; if (!last || Math.hypot(now[0] - last[0], now[1] - last[1], now[2] - last[2]) > 0.3 || Math.hypot(now[3] - last[3], now[4] - last[4], now[5] - last[5]) > 0.025) { gather(frame); last = now; }
           if (!plants.some((p) => p.levels.some((l) => l.n))) return; program.use(); engine.bindFrame(program); G.bind(gl, program, true); bind(program); gl.disable(gl.CULL_FACE); each(program, [0, 1, 2], true); free(); G.unbind(gl);
         },
-        drawShadow(frame, vp, index) { if (index > 2) return; cast.use(); engine.bindFrame(cast); G.bind(gl, cast, true); cast.set('uViewProj', vp); bind(cast); { const w = engine.lighting.woods && engine.lighting.woods(), u = frame.sky.sunDir; if (w) { gl.activeTexture(gl.TEXTURE14); gl.bindTexture(K, w); } cast.set('uGapWood', 14).set('uGapSun', w ? [u[0], u[1], u[2]] : [0, 0, 0]); } gl.disable(gl.CULL_FACE); gatherSun(frame, vp, index); each(cast, [0, 1, 2], false, true); free(); G.unbind(gl); },
+        drawShadow(frame, vp, index) { if (index > 2) return; cast.use(); engine.bindFrame(cast); G.bind(gl, cast, true); cast.set('uViewProj', vp); bind(cast); engine.lighting.gaps(cast, frame.sky.sunDir); gl.disable(gl.CULL_FACE); gatherSun(frame, vp, index); each(cast, [0, 1, 2], false, true); free(); G.unbind(gl); },
       });
       const mine = engine.customs.pop(); engine.customs.splice(1, 0, mine);
     },

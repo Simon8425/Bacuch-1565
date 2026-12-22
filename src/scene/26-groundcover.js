@@ -110,7 +110,8 @@ void main(){
   vec3 R = uintBitsToFloat(b0.xyz); ${read.join(' ')}
 ${prologue.code}
 ` + prologue.body;
-    return { bake, grow, cast: prologue.cast ? grow.replace(prologue.body, () => prologue.cast) : null };
+    /* every kind that throws a shade is worked out once per blade for the sun as well: WebGPU has no attribute that steps once in hundreds of copies */
+    return { bake, grow, cast: prologue.cast ? grow.replace(prologue.body, () => prologue.cast) : grow };
   };
   /* What the blades throw on one another is asked of them as they stand in no wind. Their shadow used to sway with them, but it is painted on one picture in three: it lagged behind, jumped after, and the light
      on the grass at one's feet changed all the time. Standing still it needs no repainting to be right */
@@ -163,7 +164,7 @@ void main(){ vCell = aCell; vBase = aCell.w; vec2 q = vec2(float(gl_VertexID & 1
      what makes a meadow read as one skin of growth when you look down on it: very short fine
      grass lying every way, with drifts of clover and other small round leaves, thick enough
      that the soil only peeps through. Only near the eye; a few triangles a leaf. */
-  const CARPET = { name: 'carpet', casts: 6, kmax: 5600, d0: 4.4, exp: 1.75, floor: 0.02, range: 30, lods: [5.5, 1e9], tall: 0.3 };
+  const CARPET = { name: 'carpet', sunRows: 96, casts: 6, kmax: 5600, d0: 4.4, exp: 1.75, floor: 0.02, range: 30, lods: [5.5, 1e9], tall: 0.3 };
   const carpetShapes = () => [[0, 0.34, 0.68], [0, 0.55]].map((ts) => { const v = [], i = []; strip(v, i, ts, 0); return { v, i }; });
   const VS_CARPET = (G) => `
 ${HEAD(G)}
@@ -245,7 +246,7 @@ void main(){
   /* ---------- what stands above the sward ----------
      flowering culms of the big grasses with their own heads, broad reed leaves, and the
      crops: wheat with ears, flax in flower. Which, where and how thick comes from the map. */
-  const TALL = { name: 'tallgrass', casts: SK.GRASS_CAST, kmax: 1150, d0: 9, exp: 1.3, floor: 0.06, range: 95, lods: [5.5, 20, 1e9], tall: 1.9 };
+  const TALL = { name: 'tallgrass', sunRows: 128, casts: SK.GRASS_CAST, kmax: 1150, d0: 9, exp: 1.3, floor: 0.06, range: 95, lods: [5.5, 20, 1e9], tall: 1.9 };
   const tallShapes = () => [[0, 0.22, 0.46, 0.66, 0.74].concat(Array.from({ length: 30 }, (_, i) => 0.745 + (i + (i & 1 ? 0.62 : 0)) * 0.0082)), [0, 0.4, 0.74, 0.8, 0.87, 0.94], [0, 0.74, 0.87]].map((ts) => {
     const v = [], i = [];
     /* near by the head is cut into spikelets, left and right in turn; further off a plain spindle */
@@ -406,7 +407,7 @@ void main(){
   SKSurface s;
   s.P = vPos; s.N = N; s.Ng = Ng;
   /* a pale midrib down the middle, darker edges */
-  s.albedo = sk_green(vColor, 0.92) * mix(vec3(1.0, 1.05, 0.95), vec3(1.02, 1.04, 0.98), smoothstep(4.0, 22.0, length(vPos - uCamPos))) * (0.96 + 0.1 * (1.0 - smoothstep(0.04, 0.42, abs(vData.x))));
+  s.albedo = sk_green(vColor, 0.92) * vec3(0.84, 0.88, 0.72) * mix(vec3(1.0, 1.05, 0.95), vec3(1.02, 1.04, 0.98), smoothstep(4.0, 22.0, length(vPos - uCamPos))) * (0.96 + 0.1 * (1.0 - smoothstep(0.04, 0.42, abs(vData.x))));
   /* further off one looks along the sward, into its own shade between the blades: it sinks to a deeper,
      duller olive with distance (references: 64 67 29 near, 68 72 36 at sixty metres) */
   { float off = smoothstep(7.0, 38.0, length(vPos - uCamPos)); s.albedo = mix(s.albedo, mix(s.albedo, vec3(dot(s.albedo, vec3(0.3, 0.6, 0.1))) * vec3(0.70, 1.08, 0.36), 0.25) * 0.8, off); }
@@ -503,8 +504,8 @@ void main(){
     });
     /* the image of blades (see halves): four words of four, one texel a blade */
     /* the blades seen from the sun reach out to the second map now (SK.GRASS_CAST), not 14 m: six times the room */
-    let sheet = null, sunSheet = null; const BH = cfg.rows, SUN_ROWS = 48;
-    if (split) for (const forSun_ of split.cast ? [false, true] : [false]) {
+    let sheet = null, sunSheet = null; const BH = cfg.rows, SUN_ROWS = cfg.sunRows || 48;
+    if (split) for (const forSun_ of split.cast && cfg.casts ? [false, true] : [false]) {
       const tex = [0, 1, 2, 3].map(() => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE15); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32UI, BW, forSun_ ? SUN_ROWS : BH); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); return t; });
       gl.bindTexture(gl.TEXTURE_2D, null);
       const fbo = gl.createFramebuffer(), all = [0, 1, 2, 3].map((i) => gl.COLOR_ATTACHMENT0 + i); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); tex.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, all[i], gl.TEXTURE_2D, t, 0)); gl.drawBuffers(all); gl.bindFramebuffer(gl.FRAMEBUFFER, null);

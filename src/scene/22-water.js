@@ -25,202 +25,228 @@
     return { lift, sill: Math.exp(-Math.pow((f - 0.95) / 0.055, 2)) + 0.55 * Math.exp(-f / 0.07), lean: (at(s + e)[0] - at(s - e)[0]) / (2 * e), pour: f > 0.885 ? SK.smooth(0.885, 0.93, f) : SK.smooth(0.06, 0.0, f) };
   };
 
-  const VS = `
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec4 aFlow;   /* direction x z, speed, white water */
-layout(location = 2) in vec4 aRun;    /* metres along and across, -1 to 1 across, which stream */
-layout(location = 3) in float aLean;   /* how steep it falls */
-uniform mat4 uViewProj; uniform vec2 uWide;
-out vec3 vPos; out vec4 vFlow; out vec4 vRun; out float vLean;
-void main(){ vec3 p = aPos; p.xz += vec2(-aFlow.y, aFlow.x) * sign(aRun.z) * step(0.99, abs(aRun.z)) * uWide.x; p.y += uWide.y; vPos = p; vFlow = aFlow; vRun = aRun; vLean = aLean; gl_Position = uViewProj * vec4(p, 1.0); }`;
-
-  /* the fourteen waves of swell(): six long ones for the swing of the water, eight short ones for its shiver. Spread all round, a little more the way the wind goes */
-  const WAVES = Array.from({ length: 14 }, (_, i) => { const l = i < 6 ? 0.45 * Math.pow(3.6, (i + 0.5) / 6) : 0.055 * Math.pow(7.2, (i - 5.5) / 8), k = 2 * Math.PI / l, a = 0.40 + (((i * 0.6180339887) % 1) - 0.5) * 5.4, w = Math.sqrt(9.81 * k + 7.3e-5 * k * k * k); return `vec4(${[Math.cos(a) * k, Math.sin(a) * k, w, (i * 2.4) % 6.2832].map((v) => v.toFixed(4)).join(', ')})`; }).join(', ');
-
-  const COMMON = (G, streams) => `
-${SK.GLSL_FRAME}
-${SK.GLSL_LIGHTING}
-#define G_BASE
-${G.GLSL}
-uniform sampler2D uColor, uDepth, uWave; uniform mediump sampler2DArray uCurrent;
-uniform mat4 uInvViewProj, uView_;
-uniform vec2 uViewport; uniform vec2 uLens_;
-uniform vec4 uStreams[${streams}];      /* of each: where its map begins, its first sheet, how many, 1 once it is worked out */
-in vec3 vPos; in vec4 vFlow; in vec4 vRun; in float vLean;
-out vec4 outColor;
-const vec3 LUM_ = vec3(0.2126, 0.7152, 0.0722);
-vec2 gX, gY;      /* how much of the water one point of the picture covers: asked before anything is thrown away */
-vec3 worldAt(vec2 uv, float d){ vec4 q = uInvViewProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return q.xyz / q.w; }
-float viewZ(float d){ const float n = 0.12, f = 4200.0; return 2.0 * n * f / (f + n - (d * 2.0 - 1.0) * (f - n)); }
-/* the current here: across, speed, foam, how rough */
-vec4 currentAt(){
-  vec4 m = uStreams[int(vRun.w + 0.5)]; float white = vFlow.w; vec4 c = vec4(0.5, 0.5, 0.0, clamp(vFlow.z * 0.5, 0.0, 1.0));
-  if (m.w > 0.5) { float u = (vRun.x - m.x) / ${AT.ds}, sheet = floor(u / ${AT.NX - 2}.0); if (sheet >= 0.0 && sheet < m.z) c = textureLod(uCurrent, vec3((u - sheet * ${AT.NX - 2}.0 + 0.5) / ${AT.NX}.0, vRun.z * 0.5 + 0.5, m.y + sheet), 0.0); }
-  return vec4((c.x - 0.5) * 2.0, vFlow.z * c.y * 2.0, max(c.z, white * 0.9), max(c.w, white));
+  /* ---------- the picture of the water (WebGPU) ----------
+     Drawn over the lit picture, into it, after the light and before the temporal pass. It looks into a copy of what
+     lies behind (refraction, the mirror) and into the depth (how deep, where the shore is); the sun on it, the sky
+     over it and the air before it are read from the same maps as everything else. */
+  const SHADER = (streams) => {
+    const W = SK.gpu.wgsl, air = SK.gpu.engine.air;
+    return W.GROUP0 + W.MATH + W.NOISE + W.UNPROJECT + W.SKY.replace(/@group\(1\)/g, '@group(2)') + `
+@group(1) @binding(0) var tSun: texture_depth_2d_array;
+@group(1) @binding(1) var sCompare: sampler_comparison;
+@group(1) @binding(2) var tVol: texture_3d<f32>;
+@group(1) @binding(3) var tGround: texture_2d<f32>;
+@group(1) @binding(4) var<storage, read> sh: array<vec4f, 9>;
+@group(1) @binding(5) var tFog: texture_3d<f32>;
+@group(1) @binding(6) var tBehind: texture_2d<f32>;
+@group(1) @binding(7) var tDepth: texture_depth_2d;
+@group(1) @binding(8) var tWave: texture_2d<f32>;
+@group(1) @binding(9) var tCurrent: texture_2d_array<f32>;
+struct Water { k: vec4f, l: vec4f, streams: array<vec4f, ${streams}> }
+@group(1) @binding(10) var<uniform> U: Water;      /* k: ripple, peat, foam, mirror; l: the net of light */
+` + W.SH_EVAL + W.SHADOW + W.VOLUME + `
+struct V { @builtin(position) p: vec4f, @location(0) world: vec3f, @location(1) flow: vec4f, @location(2) run: vec4f, @location(3) lean: f32 }
+@vertex fn vs(@location(0) pos: vec3f, @location(1) flow: vec4f, @location(2) run: vec4f, @location(3) lean: f32) -> V {
+  return V(F.viewProj * vec4f(pos, 1.0), pos, flow, run, lean);
 }
-/* Ripples out of one picture of crossing waves (slope in x and y, height, and how much slope there is in all). Seen from afar its small sheets are the mean of the big
-   one: the waves run out, and what is lost of them (sigma) makes the mirror wide instead of making it sparkle. They ride the current in two turns, neither
-   long enough to be drawn out; the pond swings round, and turning the sheet with it would wind the waves into fans */
-/* Two turns of the current take over from one another, every place a little before or behind its neighbour, so the stream never beats as one. How far each has run, the share of
-   the first, and what gives their mixture back its full strength: halfway between two pictures of waves there is else only seven tenths of either, and the water pulses */
-vec4 turns(vec2 xz, float rate, out vec2 leg){ float T = uTime * rate + g_noise(xz * 0.37 + 5.0) * 1.4 + g_noise(xz * 1.3 + 9.0) * 0.3, p0 = fract(T), k = 1.0 - abs(1.0 - 2.0 * p0); leg = floor(vec2(T, T + 0.5)); return vec4(p0, fract(T + 0.5), k, inversesqrt(k * k + (1.0 - k) * (1.0 - k))); }
-vec3 wave_(vec2 p, vec2 d1, vec2 d2, inout float lost){ vec4 w = textureGrad(uWave, p, d1, d2); vec2 s = (w.xy * 2.0 - 1.0) * 1.6; lost += max(w.a * 2.56 - dot(s, s), 0.0); return vec3(s, w.z); }
-vec3 ripples(vec2 xz, vec2 way, vec4 cur, float depth, out vec2 calm, out float sigma){
-  vec2 leg, vel = (way + vec2(-way.y, way.x) * cur.x) * cur.y, dx = gX, dy = gY; vec4 tu = turns(xz, 0.55, leg); float p0 = tu.x, p1 = tu.y, k = tu.z, lost = 0.0, lostF = 0.0;
-  vec2 t0 = vec2(leg.x, leg.x * 1.7) * 0.37, t1 = vec2(leg.y, leg.y * 1.3) * 0.43 + 0.5;
-  const float A = ${(1 / TILE).toFixed(5)}, B = ${(3.1 / TILE).toFixed(5)}; const mat2 M = mat2(0.80, 0.60, -0.60, 0.80);
-  vec3 big = mix(wave_((xz - vel * p1 * 1.82) * A + t1, dx * A, dy * A, lost), wave_((xz - vel * p0 * 1.82) * A + t0, dx * A, dy * A, lost), k);
-  vec3 fine = mix(wave_(M * (xz - vel * p1 * 1.82) * B + t1, M * dx * B, M * dy * B, lostF), wave_(M * (xz - vel * p0 * 1.82) * B + t0, M * dx * B, M * dy * B, lostF), k); fine.xy = fine.xy * M * tu.w; big.xy *= tu.w; fine.z = 0.5 + (fine.z - 0.5) * tu.w; big.z = 0.5 + (big.z - 0.5) * tu.w;
-  /* where the stream runs thin over its stones a part of the waves does not travel at all: it stands over what lies below, and the rest slides through it */
-  { float thin_ = smoothstep(0.12, 0.45, cur.y) * (1.0 - smoothstep(0.12, 0.42, depth)); if (thin_ > 0.01) { const float S = A * 1.31; float lostS = 0.0; vec3 w = wave_(M * xz * S + vec2(0.71, 0.23), M * dx * S, M * dy * S, lostS); big = mix(big, vec3(big.xy * 0.75 + w.xy * M * 0.5, 0.5 + (big.z - 0.5) * 0.75 + (w.z - 0.5) * 0.5), thin_); lost = mix(lost, lost * 0.56 + lostS * 0.25, thin_); } }
-  /* a breath of wind crosses still water in patches; running water is rough by its speed, its stones and its steps */
-  float still = 1.0 - smoothstep(0.15, 0.5, cur.y), puff = smoothstep(0.50, 0.78, g_noise(xz * 0.35 - vec2(uTime * 0.21, uTime * 0.09)));
-  float aBig = (0.010 + 0.020 * puff * still + 0.115 * cur.w * (0.35 + 0.65 * smoothstep(0.02, 0.18, depth))) * K_waterRipple, aFine = (0.004 + 0.016 * puff * still + 0.15 * cur.w * cur.w + 0.05 * smoothstep(0.25, 0.8, cur.y)) * K_waterRipple;
-  calm = big.xy * aBig; sigma = sqrt(0.5 * lost * aBig * aBig + 0.5 * lostF * aFine * aFine + 1e-6); return vec3(calm + fine.xy * aFine, big.z * 0.6 + fine.z * 0.4);
+/* the current here: across, speed, foam, how rough (worked out once round the stones, bakeCurrent) */
+fn currentAt(flow: vec4f, run: vec4f) -> vec4f {
+  let m = U.streams[i32(run.w + 0.5)]; let white = flow.w;
+  var c = vec4f(0.5, 0.5, 0.0, sat(flow.z * 0.5));
+  if (m.w > 0.5) {
+    let u = (run.x - m.x) / ${AT.ds}; let sheet = floor(u / ${AT.NX - 2}.0);
+    if (sheet >= 0.0 && sheet < m.z) { c = textureSampleLevel(tCurrent, sClamp, vec2f((u - sheet * ${AT.NX - 2}.0 + 0.5) / ${AT.NX}.0, run.z * 0.5 + 0.5), i32(m.y + sheet), 0.0); }
+  }
+  return vec4f((c.x - 0.5) * 2.0, flow.z * c.y * 2.0, max(c.z, white * 0.9), max(c.w, white));
 }
-/* WAVES THAT TRAVEL (K_waterTrue; after ripples.wgsl of iso-rpg-engine). No picture of water: fourteen single waves, two thumbs to a pace and a half long, each running as fast as real water lets that length go, long ones by their weight and
-   the smallest by the skin of the water: w = sqrt(g k + 0.000073 k3). Their fronts are bent, so they never stand in a lattice. Over it all the stream carries them, in the same two turns as the picture: were they simply laid on
-   the moving water, places of different speed would wind them up for ever. A wave too fine for a point of the picture is not drawn, and what it would have tilted goes into lost: the sparkle and the mirror grow broader by it.
-   slope, the second slopes (xx, zz, xz), what is lost, how high */
-struct Swell { vec2 slope; vec3 bend; float lost, high; };
-const vec4 WAVE_[14] = vec4[14](${WAVES});      /* the way it runs times k (x, z), how fast (radians a second), where it begins */
-void waves_(vec2 p, vec2 shift, float w, vec2 amp, vec2 gx, vec2 gy, inout Swell s, inout float lost){
-  vec2 q = p + 0.22 * sin(p.yx * vec2(0.9, 1.1) + 1.3 * sin(p * 0.5)) + 0.035 * sin(p.yx * vec2(5.3, 6.1) + 0.9 * sin(p * 3.1)) + shift;
-  for (int i = 0; i < 14; i++) { vec2 k = WAVE_[i].xy; float ph = dot(k, q) - WAVE_[i].z * uTime + WAVE_[i].w, seen = 1.0 - smoothstep(0.8, 2.4, max(abs(dot(k, gx)), abs(dot(k, gy)))), a = i < 6 ? amp.x : amp.y, l = length(k), c = cos(ph), n = sin(ph); vec2 d = k / l;
-    s.slope += d * (c * a * seen * w); s.bend -= vec3(d * d, d.x * d.y) * (n * l * a * seen * w); s.high += n * a / l * seen * w; lost += 0.5 * a * a * (1.0 - seen * seen) * w; }
+/* two turns of the current take over from one another, so the stream never beats as one */
+fn turns(xz: vec2f, rate: f32, leg: ptr<function, vec2f>) -> vec4f {
+  let T = F.camPos.w * rate + vn2(xz * 0.37 + 5.0) * 1.4 + vn2(xz * 1.3 + 9.0) * 0.3;
+  let p0 = fract(T); let k = 1.0 - abs(1.0 - 2.0 * p0);
+  *leg = floor(vec2f(T, T + 0.5));
+  return vec4f(p0, fract(T + 0.5), k, inverseSqrt(k * k + (1.0 - k) * (1.0 - k)));
 }
-Swell swell(vec2 xz, vec2 way, vec4 cur, float depth, vec2 gx, vec2 gy){
-  Swell s; s.slope = vec2(0.0); s.bend = vec3(0.0); s.lost = s.high = 0.0; vec2 leg, vel = (way + vec2(-way.y, way.x) * cur.x) * cur.y; vec4 tu = turns(xz, 0.55, leg);
-  /* a gust crosses still water in patches that wander with the wind; running water is rough by its speed, its stones and its steps. The same shares as for the picture of waves, so the two can be compared */
-  vec2 drift = xz - vec2(0.42, 0.18) * uTime; float still = 1.0 - smoothstep(0.15, 0.5, cur.y), gust = 0.5 + 0.5 * sin(drift.x * 0.23 + 1.7 * sin(drift.y * 0.13)) * sin(drift.y * 0.19 + 1.3 * sin(drift.x * 0.11)); gust *= gust;
-  vec2 amp = vec2(0.010 + 0.024 * gust * still + 0.115 * cur.w * (0.35 + 0.65 * smoothstep(0.02, 0.18, depth)), 0.004 + 0.020 * gust * still + 0.15 * cur.w * cur.w + 0.05 * smoothstep(0.25, 0.8, cur.y)) * K_waterRipple * vec2(${(0.64 * Math.sqrt(2 / 6)).toFixed(4)}, ${(0.64 * Math.sqrt(2 / 8)).toFixed(4)});
-  waves_(xz - vel * tu.y * 1.82, vec2(leg.y, leg.y * 1.3) * 3.1 + 5.0, (1.0 - tu.z) * tu.w, amp, gx, gy, s, s.lost); waves_(xz - vel * tu.x * 1.82, vec2(leg.x, leg.x * 1.7) * 2.7, tu.z * tu.w, amp, gx, gy, s, s.lost);
-  return s;
+/* slopes and height out of one picture of crossing waves; what the small pictures lose of them widens the mirror */
+fn wave(p: vec2f, dx: vec2f, dy: vec2f, lost: ptr<function, f32>) -> vec3f {
+  let w = textureSampleGrad(tWave, sRepeat, p, dx, dy);
+  let s = (w.xy * 2.0 - 1.0) * 1.6;
+  *lost += max(w.a * 2.56 - dot(s, s), 0.0);
+  return vec3f(s, w.z);
 }
-/* how much of what is tilted within this point happens to throw the sun at the eye: the waves too fine to see, and the bend of those one does see */
-float slopes_(Swell s, vec2 gx, vec2 gy){ vec2 a = vec2(s.bend.x * gx.x + s.bend.z * gx.y, s.bend.z * gx.x + s.bend.y * gx.y), b = vec2(s.bend.x * gy.x + s.bend.z * gy.y, s.bend.z * gy.x + s.bend.y * gy.y); return s.lost + 0.0833 * (dot(a, a) + dot(b, b)); }
-float glitter(vec3 V, vec3 L, vec2 slope, float var){ vec3 h = normalize(V + L); vec2 miss = -h.xz / max(h.y, 0.05) - slope; float up = h.y * h.y, g = 1.0 - clamp(dot(V, h), 0.0, 1.0); return exp(-min(dot(miss, miss) / var, 40.0)) / (3.14159 * var * up * up) * (0.02 + 0.98 * g * g * g * g * g) / (4.0 * max(V.y, 0.10)); }
-/* ripples are lenses: the bed is as bright as they press the sun together over it. Asked on the skin where the ray came in, not over the stone it lies on */
-float lens(vec2 bed, float deep, vec2 way, vec4 cur, vec2 gx, vec2 gy){
-  vec2 in_ = uSunDir.xz / 1.333, up = bed + in_ / sqrt(1.0 - dot(in_, in_)) * deep; float reach = min(deep, 1.5) * 0.25 * K_waterLens; Swell s = swell(up, way, cur, deep, gx, gy);
-  vec2 q = 1.0 + s.bend.xy * reach; float c = s.bend.z * reach, d = abs(q.x * q.y - c * c); return min(1.0 / max(d, 0.16), 3.2);
+struct Ripples { slope: vec2f, high: f32, sigma: f32 }
+fn ripples(xz: vec2f, way: vec2f, cur: vec4f, depth: f32, dx: vec2f, dy: vec2f) -> Ripples {
+  var leg = vec2f(0.0); var lost = 0.0; var lostF = 0.0;
+  let vel = (way + vec2f(-way.y, way.x) * cur.x) * cur.y;
+  let tu = turns(xz, 0.55, &leg);
+  let t0 = vec2f(leg.x, leg.x * 1.7) * 0.37; let t1 = vec2f(leg.y, leg.y * 1.3) * 0.43 + 0.5;
+  let A = ${(1 / TILE).toFixed(5)}; let B = ${(3.1 / TILE).toFixed(5)};
+  let M = mat2x2f(0.80, 0.60, -0.60, 0.80);
+  var big = mix(wave((xz - vel * tu.y * 1.82) * A + t1, dx * A, dy * A, &lost), wave((xz - vel * tu.x * 1.82) * A + t0, dx * A, dy * A, &lost), tu.z);
+  var fine = mix(wave(M * (xz - vel * tu.y * 1.82) * B + t1, M * dx * B, M * dy * B, &lostF), wave(M * (xz - vel * tu.x * 1.82) * B + t0, M * dx * B, M * dy * B, &lostF), tu.z);
+  fine = vec3f((fine.xy * M) * tu.w, 0.5 + (fine.z - 0.5) * tu.w);
+  big = vec3f(big.xy * tu.w, 0.5 + (big.z - 0.5) * tu.w);
+  /* where the stream runs thin over its stones a part of the waves stands, and the rest slides through it */
+  let thin = smoothstep3(0.12, 0.45, cur.y) * (1.0 - smoothstep3(0.12, 0.42, depth));
+  if (thin > 0.01) {
+    let S = A * 1.31; var lostS = 0.0;
+    let w = wave(M * xz * S + vec2f(0.71, 0.23), M * dx * S, M * dy * S, &lostS);
+    big = mix(big, vec3f(big.xy * 0.75 + (w.xy * M) * 0.5, 0.5 + (big.z - 0.5) * 0.75 + (w.z - 0.5) * 0.5), thin);
+    lost = mix(lost, lost * 0.56 + lostS * 0.25, thin);
+  }
+  /* a breath of wind crosses still water in patches; running water is rough by its speed, its stones and steps */
+  let still = 1.0 - smoothstep3(0.15, 0.5, cur.y);
+  let puff = smoothstep3(0.50, 0.78, vn2(xz * 0.35 - vec2f(F.camPos.w * 0.21, F.camPos.w * 0.09)));
+  let aBig = (0.010 + 0.020 * puff * still + 0.115 * cur.w * (0.35 + 0.65 * smoothstep3(0.02, 0.18, depth))) * U.k.x;
+  let aFine = (0.004 + 0.016 * puff * still + 0.15 * cur.w * cur.w + 0.05 * smoothstep3(0.25, 0.8, cur.y)) * U.k.x;
+  return Ripples(big.xy * aBig + fine.xy * aFine, big.z * 0.6 + fine.z * 0.4, sqrt(0.5 * lost * aBig * aBig + 0.5 * lostF * aFine * aFine + 1e-6));
 }
-/* What stands round the water, where the picture does not show it. Low rays meet the bank; higher ones the crowns, if there are any that way (the map of leaves, 06a), with ragged
-   holes of sky between them that stay where they are overhead: so the mirror in a wood is dark green with light patches, and in the open it is the sky */
-vec3 aroundWater(vec3 P, vec3 R, float sigma){
-  vec3 at = P + vec3(0.0, 0.45, 0.0), about = vec3(dot(sk_skylight(at, normalize(R + vec3(0.0, 0.3, 0.0))), LUM_)), D = normalize(vec3(R.x, max(R.y, 0.05), R.z));
-  vec3 sky = textureLod(uSkyCube, D, clamp(1.0 + log2(1.0 + sigma * 60.0), 0.0, 5.0)).rgb; vec3 leaves = about * vec3(0.24, 0.33, 0.14);
-  vec2 l = sk_leaves(P, normalize(vec3(D.x, max(D.y, 0.16), D.z))), q = P.xz + D.xz * (11.0 / max(D.y, 0.14)); float n = g_noise(q * 0.31 + 3.0) * 0.46 + g_noise(q * 0.93 + 17.0) * 0.32 + g_noise(q * 2.7 + 29.0) * 0.22;
-  float shut = smoothstep(0.04, 0.5, l.x), hole = smoothstep(0.46, 0.74, n + 0.22 * exp(-l.x * 0.8) - 0.04);
-  sky = mix(dot(sky, LUM_) * vec3(0.94, 1.0, 1.08), sky, mix(0.80, 0.50, shut));      /* a chink between crowns is as pale as the sky one sees through it; over open water lies the blue */
-  leaves *= 0.55 + 0.9 * n; vec3 c = mix(sky, mix(leaves, min(sky, about * 2.6), hole * 0.7), shut);
-  vec3 bank = about * vec3(0.13, 0.165, 0.07) * (0.5 + n); return mix(bank, c, smoothstep(0.04, 0.26, R.y + (n - 0.5) * 0.16));
-}`;
-
-  /* The march, with half the points each way: what this water would give back if it lay still. The fourth number says that there is water here (0 none) and how far away
-     the thing seen in it is against how far the water is (1/4 at hand, 1 far off): the ripples move an image by that */
-  const MIRROR = (G, streams) => `${COMMON(G, streams)}
-void main(){
-  gX = dFdx(vPos.xz); gY = dFdy(vPos.xz); vec2 uv = gl_FragCoord.xy * 2.0 / uViewport; float own = viewZ(gl_FragCoord.z), front = 0.0;
-  for (int i = 0; i < 4; i++) front = max(front, viewZ(texelFetch(uDepth, min(ivec2(gl_FragCoord.xy) * 2 + ivec2(i & 1, i >> 1), ivec2(uViewport) - 1), 0).r));
-  if (front < own - 0.02 - own * 0.004) discard;      /* hidden at all four points */
-  vec3 V = uCamPos - vPos; float dist = length(V); V /= dist; vec2 tilt; float depth = vPos.y - g_height(vPos.xz, tilt); if (depth < -0.05) discard;
-  vec2 way = normalize(vFlow.xy + vec2(1e-4)); vec3 N = normalize(vec3(-way.x * vLean * 0.7, 1.0, -way.y * vLean * 0.7)), R = reflect(-V, N); R.y = max(R.y, 0.0) + 0.012; R = normalize(R);
-  vec3 around_ = aroundWater(vPos, R, 0.02), got = around_; float around0 = 9.0 / (9.0 + dist * max(R.y, 0.2)), far_ = around0, step_ = 0.085 + dist * 0.008; vec3 p = vPos + R * step_ * 0.6;
-  for (int i = 0; i < 24; i++) {
-    vec3 before = p; p += R * step_; step_ *= 1.27; vec4 c = uViewProj * vec4(p, 1.0); if (c.w <= 0.1) break; vec2 at = c.xy / c.w * 0.5 + 0.5; if (at.x < 0.001 || at.x > 0.999 || at.y < 0.001 || at.y > 0.999) break;
-    float z = viewZ(textureLod(uDepth, at, 0.0).r);
-    if (z < 3800.0 && c.w > z + 0.02 && c.w - z < 0.5 + step_ * 1.5) {
-      vec3 low = before, high = p; for (int k = 0; k < 4; k++) { vec3 mid = (low + high) * 0.5; vec4 m = uViewProj * vec4(mid, 1.0); if (m.w > viewZ(textureLod(uDepth, m.xy / m.w * 0.5 + 0.5, 0.0).r) + 0.02) high = mid; else low = mid; }
-      vec4 h = uViewProj * vec4(high, 1.0); at = h.xy / h.w * 0.5 + 0.5; vec2 e = min(at, 1.0 - at); float sure = smoothstep(0.0, 0.06, min(e.x, e.y)) * K_waterSeen, t = length(high - vPos);
-      got = mix(around_, min(textureLod(uColor, at, 0.0).rgb, vec3(8.0)), sure); far_ = mix(around0, t / (t + dist), sure); break;
+fn screenOf(P: vec3f) -> vec3f {
+  let c = F.viewProj * vec4f(P, 1.0);
+  return vec3f(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5, c.w);
+}
+fn depthAt(uv: vec2f) -> f32 { return textureLoad(tDepth, clamp(vec2i(uv * F.res.xy), vec2i(0), vec2i(F.res.xy) - 1), 0); }
+fn seenAt(uv: vec2f) -> vec3f { return textureSampleLevel(tBehind, sClamp, uv, 0.0).rgb; }
+/* what stands round the water where the picture does not show it: the sky as it is seen, and under crowns dark leaves
+   with ragged holes of sky that stay where they are overhead */
+fn aroundWater(P: vec3f, R: vec3f, open: f32) -> vec3f {
+  let D = normalize(vec3f(R.x, max(R.y, 0.03), R.z));
+  let sky = skySeen(D);
+  let q = P.xz + D.xz * (11.0 / max(D.y, 0.14));
+  let n = fbm2(q * 0.55 + 3.0);
+  let up = skyIrradiance(vec3f(0.0, 1.0, 0.0));
+  let leaves = (up * 0.5 + F.sunColor.rgb * 0.012) * vec3f(0.20, 0.30, 0.11) * (0.5 + n);
+  let wooded = 1.0 - smoothstep3(0.35, 0.92, open);
+  let hole = smoothstep3(0.52, 0.72, n);
+  var c = mix(sky, mix(leaves, sky * 0.6, hole * 0.7), wooded);
+  let bank = up * vec3f(0.07, 0.085, 0.04) * (0.5 + n);
+  return mix(bank, c, smoothstep3(0.03, 0.22, R.y + (n - 0.5) * 0.16));
+}
+/* the mirror: a walk through the picture along the thrown ray, then halving */
+fn mirrored(P: vec3f, R: vec3f, dist: f32, spin: f32, around: vec3f) -> vec3f {
+  var p = P; var step = 0.085 + dist * 0.008;
+  p += R * step * (0.3 + spin * 0.7);
+  for (var i = 0; i < 20; i++) {
+    let before = p; p += R * step; step *= 1.31;
+    let s = screenOf(p);
+    if (s.z <= 0.1 || s.x <= 0.001 || s.x >= 0.999 || s.y <= 0.001 || s.y >= 0.999) { break; }
+    let d = depthAt(s.xy);
+    let z = viewDistance(d);
+    if (d > 0.0 && s.z > z + 0.02 && s.z - z < 0.5 + step * 1.5) {
+      var lo = before; var hi = p;
+      for (var k = 0; k < 4; k++) {
+        let mid = (lo + hi) * 0.5; let m = screenOf(mid);
+        if (m.z > viewDistance(depthAt(m.xy)) + 0.02) { hi = mid; } else { lo = mid; }
+      }
+      let h = screenOf(hi);
+      let e = min(h.xy, 1.0 - h.xy);
+      let sure = smoothstep3(0.0, 0.07, min(e.x, e.y)) * U.k.w;
+      return mix(around, min(seenAt(h.xy), vec3f(8.0)), sure);
     }
   }
-  float w = 0.25 + 0.75 * min(far_, 1.0); outColor = vec4(got * w, w);
-}`;
-
-  const fragment = (G, streams) => `${COMMON(G, streams)}
-uniform sampler2D uMirror; uniform float uMirrorOn;
-void main(){
-  gX = dFdx(vPos.xz); gY = dFdy(vPos.xz); vec2 tilt; float bed = g_height(vPos.xz, tilt), depth = vPos.y - bed; if (depth < -0.012) discard;
-  vec3 toEye = uCamPos - vPos; float dist = length(toEye); vec3 V = toEye / dist;
-  vec4 cur = currentAt(); vec2 way = normalize(vFlow.xy + vec2(1e-4)), calm; float sigma, glint_ = 1e-4; vec3 rip; if (K_waterTrue > 0.5) { Swell w_ = swell(vPos.xz, way, cur, depth, gX, gY); glint_ = slopes_(w_, gX, gY) + 0.00018; sigma = sqrt(0.5 * w_.lost + 1e-6); calm = w_.slope; rip = vec3(w_.slope, clamp(0.5 + w_.high * 9.0, 0.0, 1.0)); } else rip = ripples(vPos.xz, way, cur, depth, calm, sigma);
-  vec2 uv = gl_FragCoord.xy / uViewport; float d0 = textureLod(uDepth, uv, 0.0).r; vec3 Q0 = worldAt(uv, d0); float own = viewZ(gl_FragCoord.z);
-  /* a stone, a root or a post in the way of the current: a rim of small standing waves, steeper the nearer */
-  float under0 = d0 < 0.99999 && textureLod(uColor, uv, 0.0).a < 1.5 ? vPos.y - Q0.y : 9.0, rim = (1.0 - smoothstep(0.01, 0.10, under0)) * smoothstep(0.06, 0.15, depth) * smoothstep(0.12, 0.6, cur.y);
-  vec2 nr = rip.xy * (1.0 + 0.9 * rim); vec3 N0 = normalize(vec3(-way.x * vLean * 0.7, 1.0, -way.y * vLean * 0.7)), N = normalize(vec3(-nr.x - way.x * vLean * 0.7, 1.0, -nr.y - way.y * vLean * 0.7));
-  mat3 eye = mat3(uView_); vec2 all_ = (eye * vec3(N.x, 0.0, N.z)).xy;
-
-  /* the bed, bent by the ripples */
-  vec2 bent = uv + all_ * uLens_ * clamp(depth * 2.5, 0.0, 0.5) * 0.30 / max(dist, 1.2); float db = textureLod(uDepth, bent, 0.0).r; vec3 Q = worldAt(bent, db);
-  if (Q.y > vPos.y + 0.008 || viewZ(db) < own) { bent = mix(uv, bent, 0.4); db = textureLod(uDepth, bent, 0.0).r; Q = worldAt(bent, db); if (Q.y > vPos.y + 0.008 || viewZ(db) < own) { bent = uv; db = d0; Q = Q0; } }
-  /* the picture below is this one frame, with all its grain, and nothing gathers it over time as it does on dry land: four looks round the point do it here */
-  vec2 px_ = 0.9 / uViewport; vec3 under = 0.25 * (textureLod(uColor, bent + px_ * vec2(1.0, 0.45), 0.0).rgb + textureLod(uColor, bent + px_ * vec2(-0.45, 1.0), 0.0).rgb + textureLod(uColor, bent - px_ * vec2(1.0, 0.45), 0.0).rgb + textureLod(uColor, bent - px_ * vec2(-0.45, 1.0), 0.0).rgb), sun_ = sk_sunlight(vPos + vec3(0.0, 0.07, 0.0)), sky = sk_skylight(vPos + vec3(0.0, 0.4, 0.0), vec3(0.0, 1.0, 0.0)); float sunny = sk_sunSeen, thick = clamp(length(Q - vPos), 0.0, 6.0), low = clamp(vPos.y - Q.y, 0.0, 3.0);
-  /* the skin of a stream is never still enough to let a fleck of sun down whole: on its way to the bed every ripple bends it another way, and what was cut out sharp by the leaves arrives soft, the softer the deeper */
-  { float soft_ = smoothstep(0.08, 0.45, low); if (soft_ > 0.0) { vec2 r_ = uLens_ * (0.016 + 0.075 * soft_) / max(dist, 1.0); vec3 wide_ = vec3(0.0); for (int i = 0; i < 8; i++) { float a = float(i) * 0.7853982 + rip.z * 3.0; wide_ += textureLod(uColor, bent + vec2(cos(a), sin(a)) * r_ * (i % 2 == 0 ? 1.0 : 0.55), 0.0).rgb; } under = mix(under, wide_ * 0.125, 0.80 * soft_); } }
-  /* What lights the water itself goes from speck to speck in it: no leaf draws its edge there. Asked once and sharp, the shadow map laid flat pale tiles with a stepped rim on the stream; eight looks in a ring two hands wide, bent by the ripples, are a soft glow */
-  vec3 sunWide_ = sk_sunlightWide(vPos + vec3(N.x * 0.4, -0.04, N.z * 0.4), 0.36, rip.z * 2.5); float sunnyWide_ = sk_sunSeen;
+  return around;
+}
+@fragment fn fs(v: V) -> @location(0) vec4f {
+  let P = v.world;
+  let gx = dpdx(P.xz); let gy = dpdy(P.xz);
+  let run1 = dpdx(v.run.xy); let run2 = dpdy(v.run.xy);
+  let pix = vec2i(v.p.xy);
+  let uv = v.p.xy * F.res.zw;
+  let d0 = textureLoad(tDepth, pix, 0);
+  let Q0 = worldAt(uv, d0);
+  let depth = select(P.y - Q0.y, 6.0, d0 <= 0.0);      /* how far below the skin the bed lies */
+  let toEye = F.camPos.xyz - P; let dist = length(toEye); let V = toEye / dist;
+  let own = viewDistance(v.p.z);
+  let cur = currentAt(v.flow, v.run);
+  let way = normalize(v.flow.xy + vec2f(1e-4));
+  let rip = ripples(P.xz, way, cur, depth, gx, gy);
+  let sigma = rip.sigma;
+  let spin = ign(v.p.xy, F.jitter.z);
+  /* a stone or root in the way of the current: a rim of small standing waves */
+  let under0 = select(9.0, depth, d0 > 0.0);
+  let rim = (1.0 - smoothstep3(0.01, 0.10, under0)) * smoothstep3(0.12, 0.6, cur.y);
+  let nr = rip.slope * (1.0 + 0.9 * rim);
+  let N0 = normalize(vec3f(-way.x * v.lean * 0.7, 1.0, -way.y * v.lean * 0.7));
+  let N = normalize(vec3f(-nr.x - way.x * v.lean * 0.7, 1.0, -nr.y - way.y * v.lean * 0.7));
+  /* ---- the bed, bent by the ripples ---- */
+  let bend = (F.view * vec4f(N.x, 0.0, N.z, 0.0)).xy;
+  var bent = uv + vec2f(bend.x, -bend.y) * vec2f(F.proj[0][0], F.proj[1][1]) * 0.5 * clamp(depth * 2.5, 0.0, 0.5) * 0.30 / max(dist, 1.2);
+  var db = depthAt(bent); var Q = worldAt(bent, db);
+  if (Q.y > P.y + 0.008 || viewDistance(db) < own) { bent = uv; db = d0; Q = Q0; }
+  var under = seenAt(bent);
+  let thick = select(clamp(length(Q - P), 0.0, 6.0), 6.0, db <= 0.0);
+  let low = select(clamp(P.y - Q.y, 0.0, 3.0), 3.0, db <= 0.0);
+  /* ---- the light that falls on it ---- */
+  let vol = skyVolume(P + vec3f(0.0, 0.4, 0.0));
+  let shade = sunVisible(P + vec3f(N.x * 0.2, 0.07, N.z * 0.2), vec3f(0.0, 1.0, 0.0), spin, 9);
+  let sunE = F.sunColor.rgb * shade;
+  let skyE = skyIrradiance(vec3f(0.0, 1.0, 0.0)) * vol.r;
   /* the net of light on a sunlit bed: where two sets of ripples bring the sun together */
-  if (K_waterTrue > 0.5) { if (K_waterLens > 0.0 && sunny > 0.02) { sunny = mix(sunny, sunnyWide_, 0.75); under *= 1.0 + sunny * 0.8 * smoothstep(0.015, 0.10, low) * exp(-low * 1.2) * (lens(Q.xz, low, way, cur, gX * 1.5, gY * 1.5) - 1.0); } }
-  else if (K_waterNet > 0.0 && sunny > 0.02) { vec2 q = Q.xz + uSunDir.xz * low * 0.75, d1 = gX, d2 = gY; sunny = mix(sunny, sunnyWide_, 0.75); float T = uTime * 0.11, a = textureGrad(uWave, q * 0.62 + vec2(T, -T * 0.7), d1 * 0.62, d2 * 0.62).z, b = textureGrad(uWave, q.yx * 0.71 + vec2(-T * 0.8, T * 0.6) + 0.31, d1.yx * 0.71, d2.yx * 0.71).z, n = 1.0 - abs(a + b - 1.0) * 3.2;
-    under *= 1.0 + K_waterNet * sunny * smoothstep(0.015, 0.10, low) * exp(-low * 1.6) * (n > 0.0 ? n * n * n * 1.9 - 0.30 : -0.30); }
+  if (U.l.x > 0.0 && shade > 0.02 && low < 2.0) {
+    let q = Q.xz + F.sunDir.xz * low * 0.75; let T = F.camPos.w * 0.11;
+    let a = textureSampleGrad(tWave, sRepeat, q * 0.62 + vec2f(T, -T * 0.7), gx * 0.62, gy * 0.62).z;
+    let b = textureSampleGrad(tWave, sRepeat, q.yx * 0.71 + vec2f(-T * 0.8, T * 0.6) + 0.31, gx.yx * 0.71, gy.yx * 0.71).z;
+    let n = 1.0 - abs(a + b - 1.0) * 3.2;
+    under *= 1.0 + U.l.x * shade * smoothstep3(0.015, 0.10, low) * exp(-low * 1.6) * select(-0.30, n * n * n * 1.9 - 0.30, n > 0.0);
+  }
   /* clear water with a little peat in it: takes blue first, then red */
-  vec3 through = exp(-vec3(0.86, 0.90, 1.50) * thick * 2.1 * K_waterPeat), body = vec3(0.020, 0.024, 0.010) * (sky * 1.2 + sunWide_ * max(uSunDir.y, 0.0) * 0.3);
+  let through = exp(-vec3f(0.86, 0.90, 1.50) * thick * 2.1 * U.k.y);
+  let body = vec3f(0.028, 0.035, 0.017) * (skyE + sunE * max(F.sunDir.y, 0.0) * 0.12);
   under = under * through + body * (1.0 - through);
-
-  /* The mirror. A ripple sends the look another way than a still sheet would: turned back over the still sheet, that way says where in the march's picture the same thing is
-     to be found. Far things wander much, a stone's image hardly leaves its foot. Read through the smaller pictures by how far two neighbours part, so an image that a wave draws
-     together is the mean of itself, not a row of teeth. Of a rough sheet one sees the slopes that face one: they send the look higher up */
-  vec3 R1 = reflect(-V, N), mirror = vec3(0.0); R1.y = max(R1.y, 0.0) + 0.012 + sigma * 0.8; R1 = normalize(R1); float miss = 1.0;
-  if (uMirrorOn > 0.5) {
-    float far_ = clamp((textureLod(uMirror, uv, 2.0).a - 0.25) / 0.75, 0.0, 0.95); vec4 clip = uViewProj * vec4(vPos + reflect(R1, N0) * dist * far_ / (1.0 - far_), 1.0); vec2 at = clip.w > 0.1 ? clamp(clip.xy / clip.w * 0.5 + 0.5, 0.0, 1.0) : uv;
-    vec2 ax_ = dFdx(at) * 2.2, ay_ = dFdy(at) * 2.2; ax_ *= min(1.0, 0.012 / max(length(ax_), 1e-6)); ay_ *= min(1.0, 0.012 / max(length(ay_), 1e-6));      /* along a fold of the ripples two neighbours look at places far apart: read as wide as that the whole picture came back as one mean, half of it empty, and the fold was drawn as a line of white dots */
-    vec4 m = textureGrad(uMirror, at, ax_, ay_); miss = 1.0 - smoothstep(0.03, 0.22, min(m.a, textureLod(uMirror, at, 2.5).a)); mirror = m.rgb / max(m.a, 1e-3);
-  }
-  if (miss > 0.002) mirror = mix(mirror, aroundWater(vPos, R1, sigma), miss);      /* beside the water there is nothing to look into */
-  /* how much it gives back: little from above, nearly all aslant; a rough sheet never quite all, and no slope one sees is turned quite away */
-  float NoV = clamp(max(dot(N, V), dot(N0, V) * 0.45 + sigma * 0.4), 0.0, 1.0), g_ = 1.0 - NoV, F = 0.02 + 0.98 * g_ * g_ * g_ * g_ * g_ / (1.0 + 5.0 * sigma);
-  vec3 col = mix(under, mirror, clamp(F, 0.0, 1.0));
-  if (K_waterTrue > 0.5) col += sun_ * min(glitter(V, uSunDir, nr + way * vLean * 0.7, glint_) * K_waterSpark, 4.0);
-  else { vec3 H = normalize(V + uSunDir); float a2_ = 0.00035 + 2.0 * sigma * sigma, c = max(dot(N, H), 0.0), e = c * c * (a2_ - 1.0) + 1.0; col += sun_ * min(0.25 * F * a2_ / (3.14159 * e * e) / max(NoV, 0.12), 3.0); }
-
-  /* Foam: born where water falls over a sill or runs up against a stone, carried off by the current and gone within a few steps (bakeCurrent says how much there is, and it lies behind
-     a stone and never round it); here it is torn into flecks and threads that ride along. Laid out by metres along and across the stream (vRun), not by place in the world: there a bend of
-     the stream would draw the same picture out into scratches. Nowhere a curtain of even lines, and where the water meets a stone only here and there a torn bit of edge */
-  float bubble = 1.0, foam = 0.0, froth = clamp(cur.z, 0.0, 1.0);
-  if (under0 < 0.03) froth += (1.0 - smoothstep(0.003, 0.028, under0)) * smoothstep(0.05, 0.14, depth) * smoothstep(0.10, 0.45, cur.z) * smoothstep(0.50, 0.72, g_noise(vPos.xz * 7.0 - way * uTime * cur.y * 2.0)) * 0.4;
-  froth *= K_waterFoam;
-  vec2 run1_ = dFdx(vRun.xy), run2_ = dFdy(vRun.xy);
+  /* ---- the mirror ---- */
+  var R = reflect(-V, N); R.y = max(R.y, 0.0) + 0.012 + sigma * 0.8; R = normalize(R);
+  let around = aroundWater(P, R, vol.r);
+  var mirror = around;
+  if (U.k.w > 0.0) { mirror = mirrored(P, R, dist, spin, around); }
+  /* little from above, nearly all aslant; a rough sheet never quite all */
+  let NoV = sat(max(dot(N, V), dot(N0, V) * 0.45 + sigma * 0.4));
+  let fres = 0.02 + 0.98 * pow5(1.0 - NoV) / (1.0 + 5.0 * sigma);
+  var col = mix(under, mirror, sat(fres));
+  /* the sun broken on the slopes */
+  let H = normalize(V + F.sunDir.xyz);
+  let a2 = 0.00035 + 2.0 * sigma * sigma; let c = max(dot(N, H), 0.0); let e = c * c * (a2 - 1.0) + 1.0;
+  col += sunE * min(0.25 * fres * a2 / (PI * e * e) / max(NoV, 0.12), 6.0);
+  /* ---- foam: born below the sills and against the stones, torn into flecks that ride along ---- */
+  var froth = sat(cur.z);
+  if (under0 < 0.03) { froth += (1.0 - smoothstep3(0.003, 0.028, under0)) * smoothstep3(0.10, 0.45, cur.z) * smoothstep3(0.50, 0.72, vn2(P.xz * 7.0 - way * F.camPos.w * cur.y * 2.0)) * 0.4; }
+  froth *= U.k.z;
+  var foam = 0.0; var bubble = 1.0;
   if (froth > 0.02) {
-    vec2 leg, vel = vec2(1.0, cur.x) * cur.y, d1 = run1_, d2 = run2_; vec4 tu = turns(vPos.xz + 40.0, 0.9, leg); float pour = clamp(abs(vLean) * 2.2, 0.0, 1.0), wob = (g_noise(vPos.xz * 2.3) - 0.5) * 0.22; const vec2 S1 = vec2(0.39, 0.78), S2 = vec2(0.22, 1.55);
-    vec2 q0 = vRun.xy - vel * tu.x * 1.11, q1 = vRun.xy - vel * tu.y * 1.11, a0 = q0 * S1 + leg.x * 0.31 + wob, a1 = q1 * S1 + leg.y * 0.47 + 0.5 + wob, g1 = d1 * S1, g2 = d2 * S1;
-    float n0 = textureGrad(uWave, a0, g1, g2).z * 0.58 + textureGrad(uWave, a0 * 2.7 + 0.2, g1 * 2.7, g2 * 2.7).z * 0.42, n1 = textureGrad(uWave, a1, g1, g2).z * 0.58 + textureGrad(uWave, a1 * 2.7 + 0.2, g1 * 2.7, g2 * 2.7).z * 0.42;
-    if (pour > 0.02) { n0 = mix(n0, textureGrad(uWave, q0 * S2 + leg.x * 0.31 + wob, d1 * S2, d2 * S2).z, pour * 0.8); n1 = mix(n1, textureGrad(uWave, q1 * S2 + leg.y * 0.47 + wob, d1 * S2, d2 * S2).z, pour * 0.8); }
-    float n = 0.5 + (mix(n1, n0, tu.z) - 0.5) * tu.w + (g_noise(vPos.xz * 21.0) - 0.5) * 0.08;
-    /* bubbles: dense in the heart of a fleck, single ones at its rim. Falling water keeps dark strands between the white ones */
-    float far_ = smoothstep(0.02, 0.09, length(d1) + length(d2)), seed = (mix(textureGrad(uWave, a1 * 8.3 + 0.4, g1 * 8.3, g2 * 8.3).z, textureGrad(uWave, a0 * 8.3 + 0.4, g1 * 8.3, g2 * 8.3).z, tu.z) - 0.5) * tu.w * 1.6 * (1.0 - far_), lo = mix(mix(0.86, 0.50, froth), 0.52, pour), body_ = smoothstep(lo, lo + 0.42, n + seed * 0.46);      /* a brook makes a thin froth one sees the water through, not white ribbons */
-    foam = mix(body_, froth * froth * 0.45, far_ * (1.0 - 0.75 * pour)) * smoothstep(0.08, 0.34, froth) * mix(0.30, 0.66, froth * froth); bubble = clamp(0.62 + 0.5 * body_ + seed * 0.7, 0.3, 1.1);
+    var leg = vec2f(0.0);
+    let vel = vec2f(1.0, cur.x) * cur.y;
+    let tu = turns(P.xz + 40.0, 0.9, &leg);
+    let pour = sat(abs(v.lean) * 2.2); let wob = (vn2(P.xz * 2.3) - 0.5) * 0.22;
+    let S1 = vec2f(0.39, 0.78); let S2 = vec2f(0.22, 1.55);
+    let q0 = v.run.xy - vel * tu.x * 1.11; let q1 = v.run.xy - vel * tu.y * 1.11;
+    let a0 = q0 * S1 + leg.x * 0.31 + wob; let a1 = q1 * S1 + leg.y * 0.47 + 0.5 + wob;
+    let g1 = run1 * S1; let g2 = run2 * S1;
+    var n0 = textureSampleGrad(tWave, sRepeat, a0, g1, g2).z * 0.58 + textureSampleGrad(tWave, sRepeat, a0 * 2.7 + 0.2, g1 * 2.7, g2 * 2.7).z * 0.42;
+    var n1 = textureSampleGrad(tWave, sRepeat, a1, g1, g2).z * 0.58 + textureSampleGrad(tWave, sRepeat, a1 * 2.7 + 0.2, g1 * 2.7, g2 * 2.7).z * 0.42;
+    if (pour > 0.02) {
+      n0 = mix(n0, textureSampleGrad(tWave, sRepeat, q0 * S2 + leg.x * 0.31 + wob, run1 * S2, run2 * S2).z, pour * 0.8);
+      n1 = mix(n1, textureSampleGrad(tWave, sRepeat, q1 * S2 + leg.y * 0.47 + wob, run1 * S2, run2 * S2).z, pour * 0.8);
+    }
+    let n = 0.5 + (mix(n1, n0, tu.z) - 0.5) * tu.w + (vn2(P.xz * 21.0) - 0.5) * 0.08;
+    let far = smoothstep3(0.02, 0.09, length(run1) + length(run2));
+    let s0 = textureSampleGrad(tWave, sRepeat, a0 * 8.3 + 0.4, g1 * 8.3, g2 * 8.3).z; let s1 = textureSampleGrad(tWave, sRepeat, a1 * 8.3 + 0.4, g1 * 8.3, g2 * 8.3).z;
+    let seed = (mix(s1, s0, tu.z) - 0.5) * tu.w * 1.6 * (1.0 - far);
+    let lo = mix(mix(0.86, 0.50, froth), 0.52, pour);
+    let body1 = smoothstep3(lo, lo + 0.42, n + seed * 0.46);
+    foam = mix(body1, froth * froth * 0.45, far * (1.0 - 0.75 * pour)) * smoothstep3(0.08, 0.34, froth) * mix(0.30, 0.66, froth * froth);
+    bubble = clamp(0.62 + 0.5 * body1 + seed * 0.7, 0.3, 1.1);
   }
-  if (foam > 0.0) { vec3 lit = mix(vec3(dot(sky, LUM_)) * vec3(0.98, 1.0, 0.96), sky, 0.25) + sun_ * max(uSunDir.y, 0.0) * 0.26; col = mix(col, lit * 0.72 * bubble, foam * 0.84); }
-
+  if (foam > 0.0) {
+    let lit = mix(vec3f(luma(skyE)), skyE, 0.25) + sunE / PI * max(F.sunDir.y, 0.0);
+    col = mix(col, lit * 0.62 * bubble, foam * 0.84);
+  }
+  /* the air between */
+  let t = sqrt(sat(dist / ${air.far}.0));
+  let a = textureSampleLevel(tFog, sClamp, vec3f(uv, t - 0.5 / ${air.deep}.0), 0.0);
+  col = col * a.a + a.rgb;
   /* the edge fades into the wet shore */
-  float alpha = smoothstep(-0.006, 0.026, depth + (g_noise(vPos.xz * 11.0) - 0.5) * 0.018); if (under0 < 0.03) alpha *= smoothstep(-0.004, 0.022, under0);
-  outColor = vec4(sk_airBefore(col, vPos) * alpha, alpha);
+  let alpha = select(smoothstep3(-0.006, 0.026, depth + (vn2(P.xz * 11.0) - 0.5) * 0.018), 1.0, d0 <= 0.0);
+  return vec4f(max(col, vec3f(0.0)) * alpha, alpha);
 }`;
-
-  /* Stones, roots and earth at the water: what the splashes reach and what has drawn water up. Wet, a rough thing lets light in and keeps it: darker, stronger in colour, and smooth
-     enough to mirror the sky. Laid over what is painted, as far as it stands a hand over the stream; leaves and grass shed water and stay as they are */
-  const WET = (G, streams) => `${COMMON(G, streams)}
-void main(){
-  vec2 uv = gl_FragCoord.xy / uViewport; float d = texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r; vec4 was = texelFetch(uColor, ivec2(gl_FragCoord.xy), 0);
-  vec3 P = worldAt(uv, d), Ng = cross(dFdx(P), dFdy(P)); if (was.a > 1.5 || d >= 0.99999) discard; vec3 toEye = uCamPos - P; float dist = length(toEye); if (dist > 70.0) discard;
-  float h = P.y - (vPos.y - 0.36); if (h > 0.34 || h < -0.06) discard;
-  vec4 cur = currentAt(); float n = g_noise(P.xz * 5.3 + P.y * 7.0) * 0.6 + g_noise(P.zx * 17.0 + P.y * 23.0) * 0.4, top = 0.05 + 0.11 * n + 0.13 * max(cur.w, cur.z) * n, k = (1.0 - smoothstep(top * 0.45, top, h)) * K_shoreWet * (1.0 - smoothstep(45.0, 70.0, dist)); if (k <= 0.004) discard;
-  vec3 V = toEye / dist; Ng = dot(Ng, Ng) > 0.0 ? normalize(Ng) : vec3(0.0, 1.0, 0.0); if (dot(Ng, V) < 0.0) Ng = -Ng; Ng = normalize(Ng + vec3(n - 0.5, 0.2, 0.5 - n) * 0.5);
-  float l = max(dot(was.rgb, LUM_), 1e-5); vec3 hue = was.rgb / l, c = l * 0.46 * pow(max(hue, 0.0), vec3(1.30)); vec3 R = reflect(-V, Ng); float rim = 1.0 - clamp(dot(Ng, V), 0.0, 1.0); rim *= rim; rim *= rim;
-  vec3 at = P + vec3(0.0, 0.4, 0.0), about = sk_skylight(at, R); about = mix(dot(about, LUM_) * vec3(0.96, 1.0, 1.02), about, 0.30); c += about * vec3(0.95, 1.0, 0.92) * (0.02 + 0.20 * rim) * smoothstep(-0.2, 0.5, R.y);
-  outColor = vec4(c * k, k);
-}`;
+  };
 
   /* One sheet of crossing waves that meets itself at every side. Forty of them, long ones strong and short ones weak, as on water under a light wind */
   const waves = () => {
@@ -259,9 +285,9 @@ void main(){
 
   SK.module({
     name: 'water', label: 'the river and the pond', order: 22,
-    build({ gl, engine }) {
-      const G = SK.GROUND, land = SK.land, L = SK.LAYOUT, lines = L.waterLines, desk = (k) => SK.LIGHT.values[SK.LIGHT.names.indexOf(k)];
-      const program = new SK.Program(gl, VS, fragment(G, lines.length), 'water'), march = new SK.Program(gl, VS, MIRROR(G, lines.length), 'water-mirror'), wet = new SK.Program(gl, VS, WET(G, lines.length), 'water-shore');
+    build({ engine }) {
+      const land = SK.land, L = SK.LAYOUT, lines = L.waterLines, desk = (k) => SK.LIGHT.values[SK.LIGHT.names.indexOf(k)];
+      const Gpu = SK.gpu, device = Gpu.device, FS = GPUShaderStage.FRAGMENT;
       const V = [], I = [], W = 12;
       const push = (...a) => { V.push(...a); return V.length / W - 1; };
       const halfOf = (s, line) => land.riverWidth(s, line) / 2 + (line.n ? 0.9 : 2.2);
@@ -289,37 +315,58 @@ void main(){
       }
       /* the river in reaches: only those in view are drawn */
       const reaches = []; for (let from = 0; from < I.length; from += 900) { const n = Math.min(900, I.length - from), min = [1e9, 1e9, 1e9], max = [-1e9, -1e9, -1e9]; for (let i = from; i < from + n; i++) for (let a = 0; a < 3; a++) { const v = V[I[i] * W + a]; min[a] = Math.min(min[a], v - (a === 1 ? 0.2 : 0.8)); max[a] = Math.max(max[a], v + (a === 1 ? 0.5 : 0.8)); } reaches.push({ from, n, min, max }); }
-      const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-      SK.glx.buffer(gl, new Float32Array(V));
-      [[0, 3, 0], [1, 4, 12], [2, 4, 28], [3, 1, 44]].forEach(([at, size, off]) => { gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, size, gl.FLOAT, false, W * 4, off); });
-      SK.glx.buffer(gl, new Uint32Array(I), gl.STATIC_DRAW, gl.ELEMENT_ARRAY_BUFFER); gl.bindVertexArray(null);
-      gl.activeTexture(gl.TEXTURE15); const w_ = waves(), wave = SK.glx.texture(gl, { width: w_.N, height: w_.N, data: w_.data, wrap: gl.REPEAT, mips: true }), keen = gl.getExtension('EXT_texture_filter_anisotropic'); if (keen) gl.texParameterf(gl.TEXTURE_2D, keen.TEXTURE_MAX_ANISOTROPY_EXT, 8); gl.bindTexture(gl.TEXTURE_2D, null);
-      let current = SK.glx.texture(gl, { target: gl.TEXTURE_2D_ARRAY, width: 1, height: 1, depth: 1, data: new Uint8Array([128, 128, 0, 80]) }); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); const at = new Float32Array(lines.length * 4); let known = false;
+      const vbo = Gpu.vertex(new Float32Array(V)), ibo = Gpu.index(new Uint32Array(I));
+      const w_ = waves(), wave = Gpu.texture({ width: w_.N, height: w_.N, mips: true, label: 'ripples' }); Gpu.upload(wave, w_.data, w_.N, w_.N); Gpu.generateMips(wave);
+      const sheetOf = (data, layers, w, h) => { const t = Gpu.texture({ width: w, height: h, layers, label: 'current' }); for (let i = 0; i < layers; i++) Gpu.upload(t, data.subarray(i * w * h * 4, (i + 1) * w * h * 4), w, h, i); return t; };
+      let current = sheetOf(new Uint8Array([128, 128, 0, 80, 128, 128, 0, 80]), 2, 1, 1), known = false;
+      const facts = new Float32Array(8 + lines.length * 4), ubo = Gpu.uniform(facts.byteLength, 'water');
       const bake = () => {
-        known = true; const t0 = performance.now(), maps = lines.map((l) => bakeCurrent(l, l.n, (s) => land.riverLevel(s, l), (s) => halfOf(s, l))), all = maps.reduce((n, m) => n + (m ? m.sheets : 0), 0); if (!all) return; const data = new Uint8Array(all * AT.NX * AT.NV * 4); let o = 0; maps.forEach((m, i) => { if (!m) return; data.set(m.data, o * AT.NX * AT.NV * 4); at.set([m.s0, o, m.sheets, 1], i * 4); o += m.sheets; });
-        gl.activeTexture(gl.TEXTURE15); gl.deleteTexture(current); current = SK.glx.texture(gl, { target: gl.TEXTURE_2D_ARRAY, width: AT.NX, height: AT.NV, depth: all, data }); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); SK.waterBake = Math.round(performance.now() - t0);
+        known = true; const t0 = performance.now(), maps = lines.map((l) => bakeCurrent(l, l.n, (s) => land.riverLevel(s, l), (s) => halfOf(s, l))), all = maps.reduce((n, m) => n + (m ? m.sheets : 0), 0); if (!all) return;
+        const data = new Uint8Array(Math.max(all, 2) * AT.NX * AT.NV * 4); let o = 0;
+        maps.forEach((m, i) => { if (!m) return; data.set(m.data, o * AT.NX * AT.NV * 4); facts.set([m.s0, o, m.sheets, 1], 8 + i * 4); o += m.sheets; });
+        const old = current; current = sheetOf(data, Math.max(all, 2), AT.NX, AT.NV); old.destroy(); group = null; SK.waterBake = Math.round(performance.now() - t0);
       };
       this.update = () => { if (!known && SK.rockTop) bake(); };
-      let half = null; const halfSheet = () => { const [w, h] = engine.size, hw = (w + 1) >> 1, hh = (h + 1) >> 1; if (half && half.w === hw && half.h === hh) return half; if (half) { gl.deleteTexture(half.tex); gl.deleteFramebuffer(half.fbo); } gl.activeTexture(gl.TEXTURE15); const tex = SK.glx.texture(gl, { internal: gl.RGBA16F, format: gl.RGBA, type: gl.HALF_FLOAT, width: hw, height: hh, mips: true }); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 6); if (keen) gl.texParameterf(gl.TEXTURE_2D, keen.TEXTURE_MAX_ANISOTROPY_EXT, 4); gl.bindTexture(gl.TEXTURE_2D, null); return half = { w: hw, h: hh, tex, fbo: SK.glx.framebuffer(gl, () => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)) }; };
-      const bind = (unit, target, tex) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(target, tex); }, inverse = SK.m4.create(); let seen_ = [], scene = null, mirror = false;
-      const strokes = () => { for (const r of seen_) gl.drawElements(gl.TRIANGLES, r.n, gl.UNSIGNED_INT, r.from * 4); engine.stats.drawCalls += seen_.length; };
-      const ready = (p, frame, wide) => { p.use(); engine.bindFrame(p); G.bind(gl, p, true); bind(14, gl.TEXTURE_2D, scene.color); bind(15, gl.TEXTURE_2D, scene.depth); bind(9, gl.TEXTURE_2D_ARRAY, current); bind(10, gl.TEXTURE_2D, wave); p.set('uColor', 14).set('uDepth', 15).set('uCurrent', 9).set('uWave', 10).set('uStreams', at).set('uInvViewProj', inverse).set('uView_', frame.view).set('uLens_', [frame.proj[0] * 0.5, frame.proj[5] * 0.5]).set('uViewport', engine.size).set('uWide', wide); gl.bindVertexArray(vao); };
+      const layout = Gpu.layout([
+        { binding: 0, visibility: FS, texture: { sampleType: 'depth', viewDimension: '2d-array' } },
+        { binding: 1, visibility: FS, sampler: { type: 'comparison' } },
+        { binding: 2, visibility: FS, texture: { viewDimension: '3d' } },
+        { binding: 3, visibility: FS, texture: {} },
+        { binding: 4, visibility: FS, buffer: { type: 'read-only-storage' } },
+        { binding: 5, visibility: FS, texture: { viewDimension: '3d' } },
+        { binding: 6, visibility: FS, texture: {} },
+        { binding: 7, visibility: FS, texture: { sampleType: 'depth' } },
+        { binding: 8, visibility: FS, texture: {} },
+        { binding: 9, visibility: FS, texture: { viewDimension: '2d-array' } },
+        { binding: 10, visibility: FS, buffer: { type: 'uniform' } },
+      ], 'water');
+      const module = Gpu.module(SHADER(lines.length), 'water');
+      const pipe = Gpu.render({ label: 'water', layout: Gpu.pipelineLayout([engine.frameLayout, layout, engine.sky.layout]),
+        vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: W * 4, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x4' }, { shaderLocation: 2, offset: 28, format: 'float32x4' }, { shaderLocation: 3, offset: 44, format: 'float32' }] }] },
+        fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba16float', writeMask: GPUColorWrite.RED | GPUColorWrite.GREEN | GPUColorWrite.BLUE, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } } }] },
+        primitive: { cullMode: 'none' }, depthStencil: Gpu.depthState('greater', false) });
+      const cmp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
+      let group = null, seen = [], held = [], count = 0;
       engine.addCustom({
-        name: 'water', layer: 'transparent',
-        /* the march for the mirror, on its own half-sized sheet, before the picture is taken up again */
-        before(frame) {
-          seen_ = reaches.filter((r) => SK.m4.visible(frame.planes, r.min, r.max)); scene = engine.sceneTextures(); mirror = false; if (!scene || !seen_.length) return;
-          SK.m4.invert(inverse, frame.viewProj); if (!(desk('waterSeen') > 0)) return; mirror = true;
-          const q = halfSheet(); gl.bindFramebuffer(gl.FRAMEBUFFER, q.fbo); gl.viewport(0, 0, q.w, q.h); gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]); ready(march, frame, [0, 0]); strokes(); gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, q.tex); gl.generateMipmap(gl.TEXTURE_2D); gl.bindTexture(gl.TEXTURE_2D, null);
+        name: 'water', late: true,
+        prepare(view) {
+          seen = reaches.filter((r) => SK.m4.visible(view.planes, r.min, r.max));
+          if (!seen.length) return;
+          const k = (name, d) => { const x = desk(name); return x === undefined ? d : x; };
+          facts.set([k('waterRipple', 1), k('waterPeat', 1), k('waterFoam', 1), k('waterSeen', 1), k('waterNet', 0.55), 0, 0, 0], 0);
+          Gpu.write(ubo, facts);
         },
-        draw(frame) {
-          if (!scene || !seen_.length) return;
-          gl.depthMask(false); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
-          if (desk('shoreWet') > 0) { gl.colorMask(true, true, true, false); ready(wet, frame, [0.7, 0.36]); strokes(); gl.colorMask(true, true, true, true); }
-          ready(program, frame, [0, 0]); bind(8, gl.TEXTURE_2D, mirror ? half.tex : null); program.set('uMirror', 8).set('uMirrorOn', mirror ? 1 : 0);
-          gl.depthMask(true); strokes(); gl.bindVertexArray(null);
-          for (const u of [8, 10, 14, 15]) bind(u, gl.TEXTURE_2D, null); bind(9, gl.TEXTURE_2D_ARRAY, null);
-          engine.stats.triangles += I.length / 3;
+        transparent(pass, view) {
+          if (!seen.length || !pipe.p) return;
+          const T = engine.targets, w = engine.world;
+          if (!group || held[0] !== T.behind || held[1] !== w.volume || held[2] !== w.ground) {
+            held = [T.behind, w.volume, w.ground];
+            group = device.createBindGroup({ layout, entries: [engine.sunMap.createView({ dimension: '2d-array' }), cmp, w.volume.createView(), w.ground.createView(), { buffer: engine.sky.buf }, engine.air.sum.createView(),
+              T.behind.createView(), T.depth.createView(), wave.createView(), current.createView({ dimension: '2d-array' }), { buffer: ubo }].map((resource, binding) => ({ binding, resource })) });
+          }
+          pass.setPipeline(pipe.p); pass.setBindGroup(0, engine.frameGroup); pass.setBindGroup(1, group); pass.setBindGroup(2, engine.sky.group);
+          pass.setVertexBuffer(0, vbo); pass.setIndexBuffer(ibo, 'uint32');
+          for (const r of seen) { pass.drawIndexed(r.n, 1, r.from); engine.stats.drawCalls++; engine.stats.triangles += r.n / 3; }
         },
       });
     },

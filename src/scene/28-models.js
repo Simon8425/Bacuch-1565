@@ -52,59 +52,79 @@
 
   SK.module({
     name: 'models', label: 'the houses', order: 36,
-    async build({ gl, engine }) {
+    async build({ engine }) {
       const used = new Set(M.list.map((t) => t.k)); let n = 0; await stall;
       for (const k of used) {
         raise(k, engine);
         if (++n % 6 === 0) await new Promise((r) => setTimeout(r, 0));
       }
-      const groups = [...used], buffer = gl.createBuffer();
-      for (const k of groups) { k.out = k.level.map(() => []); for (const l of k.level) { gl.bindBuffer(gl.ARRAY_BUFFER, buffer); l.vao = engine.makeVao(l.geo, buffer); l.geo.vertices = l.geo.indices = null; } }
+      const groups = [...used];
+      for (const k of groups) k.out = k.level.map(() => []);
       for (const t of M.list) { t.c = SK.m4.transformPoint(t.m, t.k.c); t.r = t.k.r * t.big; }
       /* squares of ground, so that what is behind one's back is passed over in one step */
       const SQ = 48, squares = new Map(); for (const t of M.list) { const key = Math.floor(t.c[0] / SQ) * 4096 + Math.floor(t.c[2] / SQ); let s = squares.get(key); if (!s) squares.set(key, (s = { list: [], lo: [1e9, 1e9, 1e9], hi: [-1e9, -1e9, -1e9] })); s.list.push(t); for (let a = 0; a < 3; a++) { s.lo[a] = Math.min(s.lo[a], t.c[a] - t.r); s.hi[a] = Math.max(s.hi[a], t.c[a] + t.r); } }
       const boxes = [...squares.values()]; let data = new Float32Array(20 * 2048);
       const six = SK.m4.sixPlanes(), planesOf = (m) => SK.m4.planes(m, six);
       const inside = (pl, t) => { const c = t.c; for (let i = 0; i < pl.length; i++) { const p = pl[i]; if (p[0] * c[0] + p[1] * c[1] + p[2] * c[2] + p[3] < -t.r) return false; } return true; };
-      const flush = (p, S) => {
-        let total = 0; for (const k of groups) for (const a of k.out) total += a.length >> 1; if (!total) return [0, 0]; if (total * 20 > data.length) data = new Float32Array(total * 26);
-        let o = 0; const runs = []; for (const k of groups) k.out.forEach((a, l) => { if (!a.length) return; const from = o; for (let i = 0; i < a.length; i += 2) if (a[i + 1] > 0.998) { data.set(a[i].d, o * 20); data[o++ * 20 + 19] = 1; } const whole = o - from; for (let i = 0; i < a.length; i += 2) if (a[i + 1] <= 0.998) { data.set(a[i].d, o * 20); data[o++ * 20 + 19] = a[i + 1]; } runs.push([k.level[l], from, whole, o - from]); });
-        gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, o * 20), gl.STREAM_DRAW); let tris = 0;
-        const one = SK.m4.create(), go = (P, l, from, m, i0, n) => { if (m < 1 || n < 1) return; gl.bindVertexArray(l.vao); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); for (let c = 0; c < 5; c++) gl.vertexAttribPointer(5 + c, 4, gl.FLOAT, false, 80, from * 80 + c * 16); gl.drawElementsInstanced(gl.TRIANGLES, n, gl.UNSIGNED_INT, i0 * 4, m); tris += (n / 3) * m; };
-        for (const P of [S, p]) { P.use(); P.set('uModel', one).set('uTint', [1, 1, 1, 1]).set('uWindAmp', 0); for (const [l, from, whole, all] of runs) { if (P === S) go(P, l, from, whole, 0, l.solid); else { go(P, l, from, whole, l.solid, l.count - l.solid); go(P, l, from + whole, all - whole, 0, l.count); } } }
-        gl.bindVertexArray(null); return [runs.length, tris];
+      /* what is chosen goes to the card as one list; each level's run: the whole copies first, then those giving way */
+      const list = engine.instances('houses');
+      const gather = () => {
+        let total = 0; for (const k of groups) for (const a of k.out) total += a.length >> 1; const runs = []; if (!total) return runs; if (total * 20 > data.length) data = new Float32Array(total * 26);
+        let o = 0; for (const k of groups) k.out.forEach((a, l) => { if (!a.length) return; const from = o; for (let i = 0; i < a.length; i += 2) if (a[i + 1] > 0.998) { data.set(a[i].d, o * 20); data[o++ * 20 + 19] = 1; } const whole = o - from; for (let i = 0; i < a.length; i += 2) if (a[i + 1] <= 0.998) { data.set(a[i].d, o * 20); data[o++ * 20 + 19] = a[i + 1]; } runs.push([k.level[l].geo, from, whole, o - from]); });
+        const put = list.put(data, o); runs.group = put.group; for (const r of runs) r[1] += put.first;
+        return runs;
       };
+      /* range: 'solid', 'cut' or 'all' of each mesh; fading: the copies that are giving way, else the whole ones */
+      const issue = (pass, runs, pipe, range, fading, count) => {
+        let any = false;
+        for (const [mesh, from, whole, all] of runs) {
+          const n = fading ? all - whole : whole; if (n < 1) continue;
+          const q = mesh.parts[0], i0 = range === 'cut' ? q.cutFrom : q.solidFrom, m = range === 'cut' ? q.cut : range === 'solid' ? q.solid : q.solid + q.cut; if (m < 1) continue;
+          if (!any) { any = true; pass.setPipeline(pipe.p); pass.setBindGroup(2, runs.group, [0]); }
+          pass.setVertexBuffer(0, mesh.vbo); pass.setIndexBuffer(mesh.ibo, 'uint32');
+          pass.drawIndexed(m, n, i0, 0, from + (fading ? whole : 0));
+          if (count) { engine.stats[count + 'Calls']++; engine.stats[count === 'draw' ? 'triangles' : 'shadowTriangles'] += (m / 3) * n; }
+        }
+      };
+      const bindFor = (pass, view) => { pass.setBindGroup(0, view); pass.setBindGroup(1, engine.material); };
       const clear = () => { for (const k of groups) for (const a of k.out) a.length = 0; };
       let zoom = 1;
-      engine.addCustom({
-        name: 'models', castShadow: true, plates: true,
-        draw(frame) {
-          const cam = frame.camPos, pl = planesOf(frame.viewProj); zoom = SK.clamp(((frame.lod || frame.proj)[5] || 1.73) / 1.73, 0.7, 4); const points = (frame.lod || frame.proj)[5] * engine.size[1] * 0.5; clear();
-          for (const s of boxes) {
-            if (!SK.m4.visible(frame.planes, s.lo, s.hi)) continue;
-            for (const t of s.list) { if (t.cell && !t.on) continue;
-              const D = Math.hypot(t.c[0] - cam[0], t.c[1] - cam[1], t.c[2] - cam[2]) / zoom; const size_ = t.r / D; if (size_ < 0.001 || (t.k.o.gone && D > t.k.o.gone * 1.1) || !inside(pl, t)) continue;
-              const d = Math.max(0, D - t.k.r * 0.5), R = t.k.o.reach; const n = t.k.o.levels.length - 1, k_ = t.k.coarse, wide = SK.clamp(t.big, 0.8, 1.6);
-              /* the last level gives way to nothing when a thing is two or three pixels tall */
-              const keep = t.hl === undefined ? 0 : t.hl; let l = 0; while (l < n && d > R[l] * 0.78 * wide * (l < keep ? 0.92 : 1.06)) l++;
-              if (k_ && l === n) { const point = Math.max(0.1, D * zoom - t.r * 0.6) / points / t.big; for (let i = 0; i < k_.length; i += 2) if (point > k_[i + 1] * 1.1 * (keep >= k_[i] ? 0.94 : 1.06)) l = k_[i]; }      /* where a cell of its net is smaller than a point of the picture that is drawn */
-              if (size_ < (keep < 0 ? 0.0017 : 0.0014) || (t.k.o.gone && D > t.k.o.gone * (keep < 0 ? 0.9 : 1))) l = -1;
-              SK.handOver(t, l, frame, (at, share) => t.k.out[at].push(t, share));
-            }
+      let seen = [];
+      const choose = (frame) => {
+        const cam = frame.camPos, pl = planesOf(frame.viewProj); zoom = SK.clamp(((frame.lod || frame.proj)[5] || 1.73) / 1.73, 0.7, 4); const points = (frame.lod || frame.proj)[5] * engine.size[1] * 0.5; clear();
+        for (const s of boxes) {
+          if (!SK.m4.visible(frame.planes, s.lo, s.hi)) continue;
+          for (const t of s.list) { if (t.cell && !t.on) continue;
+            const D = Math.hypot(t.c[0] - cam[0], t.c[1] - cam[1], t.c[2] - cam[2]) / zoom; const size_ = t.r / D; if (size_ < 0.001 || (t.k.o.gone && D > t.k.o.gone * 1.1) || !inside(pl, t)) continue;
+            const d = Math.max(0, D - t.k.r * 0.5), R = t.k.o.reach; const n = t.k.o.levels.length - 1, k_ = t.k.coarse, wide = SK.clamp(t.big, 0.8, 1.6);
+            /* the last level gives way to nothing when a thing is two or three pixels tall */
+            const keep = t.hl === undefined ? 0 : t.hl; let l = 0; while (l < n && d > R[l] * 0.78 * wide * (l < keep ? 0.92 : 1.06)) l++;
+            if (k_ && l === n) { const point = Math.max(0.1, D * zoom - t.r * 0.6) / points / t.big; for (let i = 0; i < k_.length; i += 2) if (point > k_[i + 1] * 1.1 * (keep >= k_[i] ? 0.94 : 1.06)) l = k_[i]; }      /* where a cell of its net is smaller than a point of the picture that is drawn */
+            if (size_ < (keep < 0 ? 0.0017 : 0.0014) || (t.k.o.gone && D > t.k.o.gone * (keep < 0 ? 0.9 : 1))) l = -1;
+            SK.handOver(t, l, frame, (at, share) => t.k.out[at].push(t, share));
           }
-          const p = engine.programs.litInst, S = engine.programs.litSolid; for (const P of [p, S]) { P.use(); engine.bindFrame(P); P.set('uAlbedo', 8).set('uSurface', 9).set('uMatInfo', engine.matInfo).set('uReed', 13).set('uGN', 12); } gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, (SK.GROUND && SK.GROUND.chance) || null); gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D_ARRAY, engine.textures.reed); p.use().set('uFoliage', 10);
-          gl.disable(gl.CULL_FACE); const o = flush(p, S); M.calls = o[0]; M.tris = o[1]; gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); engine.stats.drawCalls += o[0]; engine.stats.triangles += o[1];
+        }
+        seen = gather();
+      };
+      /* what throws a shadow into this map (or, from straight above, what roofs a place) */
+      const cast = (frame, vp, index) => {
+        const pl = planesOf(vp), cam = frame.camPos; clear();
+        for (const s of boxes) { if (!SK.m4.visible(pl, s.lo, s.hi)) continue; for (const t of s.list) { if (t.cell && (index > 0 || !t.near)) continue; if (!t.k.o.shadow || (frame.roofs && t.k.o.airy) /* a sheet on four poles is open on every side: it throws a shadow but makes no dark room */ || (frame.roofs && t.r < 1.3) /* a bench or a barrel under the eaves: between it and the roof there is air, and the map of heights, which knows one top and one underside, would make a pillar of it */ || t.r < [0.05, 0.12, 0.35, 1.2][index] || !inside(pl, t)) continue; const n = t.k.o.levels.length; /* near by a thing throws the shadow of the very mesh one sees: a coarser one stands a finger's breadth before the stones and darkens them in blocks */
+            let at = n - 1; if (index < 2) { const d = Math.max(0, Math.hypot(t.c[0] - cam[0], t.c[1] - cam[1], t.c[2] - cam[2]) / zoom - t.k.r * 0.5), R = t.k.o.reach, wide = SK.clamp(t.big, 0.8, 1.6); at = 0; while (at < n - 1 && d > R[at] * 0.78 * wide * 1.06 + 1.5) at++; }      /* by its distance: this map is painted before the picture has chosen */
+            t.k.out[index < 2 && at && t.k.o.cast ? n : at].push(t, 1); } }
+        return gather();
+      };
+      const throwInto = (pass, group, runs) => { if (!runs.length) return; bindFor(pass, group); issue(pass, runs, engine.std.sun, 'solid', false, 'shadow'); issue(pass, runs, engine.std.sunCut, 'cut', false, 'shadow'); };
+      engine.addCustom({
+        name: 'models', castShadow: true,
+        prepare(view) { choose(view.frame); M.calls = seen.length; },
+        depth(pass) { if (!seen.length) return; bindFor(pass, engine.frameGroup); issue(pass, seen, engine.std['pre-two'], 'cut', false); },
+        gbuffer(pass) {
+          if (!seen.length) return; bindFor(pass, engine.frameGroup);
+          issue(pass, seen, engine.std['cutg-two'], 'cut', false, 'draw'); issue(pass, seen, engine.std['solid-two'], 'solid', false, 'draw'); issue(pass, seen, engine.std.fade, 'all', true, 'draw');
         },
-        drawShadow(frame, vp, index) {
-          const pl = planesOf(vp), cam = frame.camPos; clear();
-          for (const s of boxes) { if (!SK.m4.visible(pl, s.lo, s.hi)) continue; for (const t of s.list) { if (t.cell && (index > 0 || !t.near)) continue; if (!t.k.o.shadow || (frame.roofs && t.k.o.airy) /* a sheet on four poles is open on every side: it throws a shadow but makes no dark room */ || (frame.roofs && t.r < 1.3) /* a bench or a barrel under the eaves: between it and the roof there is air, and the map of heights, which knows one top and one underside, would make a pillar of it */ || t.r < [0.05, 0.12, 0.35, 1.2][index] || !inside(pl, t)) continue; const n = t.k.o.levels.length; /* near by a thing throws the shadow of the very mesh one sees: a coarser one stands a finger's breadth before the stones and darkens them in blocks */
-              let seen = n - 1; if (index < 2) { const d = Math.max(0, Math.hypot(t.c[0] - cam[0], t.c[1] - cam[1], t.c[2] - cam[2]) / zoom - t.k.r * 0.5), R = t.k.o.reach, wide = SK.clamp(t.big, 0.8, 1.6); seen = 0; while (seen < n - 1 && d > R[seen] * 0.78 * wide * 1.06 + 1.5) seen++; }      /* by its distance: this map is painted before the picture has chosen */
-              t.k.out[index < 2 && seen && t.k.o.cast ? n : seen].push(t, 1); } }
-          const p = engine.programs.depthInst, S = engine.programs.depthSolid; p.use().set('uViewProj', vp).set('uTime', frame.time).set('uWind', frame.wind).set('uFoliage', 10); S.use().set('uViewProj', vp);
-          /* both programs write depth alone: colour buffers off for them, or Direct3D refuses the draw ("active draw buffers with missing fragment shader outputs", known issue 11) */
-          gl.drawBuffers([gl.NONE]);      /* every caller binds a depth-only framebuffer of its own (the sun's sheets, the lamps', the roofs'), so this is never the screen; no asking the driver what is bound, which waits for it */
-          const o = flush(p, S); engine.stats.shadowCalls += o[0]; engine.stats.shadowTriangles += o[1];
-        },
+        shadow(pass, i, view) { throwInto(pass, engine.sunGroups[i], cast(view.frame, engine.cascades[i].vp, i)); },
+        roofs(pass, planes, group, vp, look) { throwInto(pass, group, cast(look, vp, look.below ? 2 : 3)); },
       });
     },
   });
