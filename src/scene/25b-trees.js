@@ -39,9 +39,9 @@ vec3 bs_skin(vec3 c, vec3 p, vec2 uv, vec3 N, float foot, float px, vec4 own, ou
   if (f3 > 0.0) { g6 = (bs_n(p * vec3(79.0, 66.0, 79.0) + 47.0) - 0.5) * f3; g7 = (bs_n(p * vec3(190.0, 150.0, 190.0) + 5.0) - 0.5) * f3; } float grit = g6 * 0.16 + g7 * 0.10;
   c *= 0.80 + 0.34 * bs_n(p * vec3(1.1, 0.45, 1.1) + 3.0);
   /* a mosaic of crusts: pale skin and dark skin that meet in a torn line, from as big as a forearm down to a coin, and on them the white ones of lichen */
-  float e = n2 * 0.40 + n3 * 0.30 + n4_ * 0.20 + n5 * 0.12 + grit + own_, e2 = bs_n(p * vec3(3.4, 2.6, 3.4) + 61.0) * 0.42 + bs_n(p * vec3(8.3, 7.0, 8.3) + 71.0) * 0.28 + n4_ * 0.18 + n5 * 0.14 + grit, e3 = bs_n(p * vec3(7.7, 6.4, 7.7) + 97.0) * 0.52 + n5 * 0.22 + n4_ * 0.28 + grit * 1.2;
+  float e = n2 * 0.40 + n3 * 0.30 + n4_ * 0.20 + n5 * 0.12 + grit + own_, e2 = bs_n(p * vec3(3.4, 2.6, 3.4) + 61.0) * 0.42 + bs_n(p * vec3(8.3, 7.0, 8.3) + 71.0) * 0.28 + n4_ * 0.18 + n5 * 0.14 + grit, e3 = bs_n(p * vec3(7.7, 6.4, 7.7) + 97.0) * 0.40 + n5 * 0.36 + n4_ * 0.24 + grit * 1.9;
   float pale = smoothstep(0.50 - soft, 0.50 + soft, e), deep = smoothstep(0.56 - soft, 0.56 + soft, e2), white = smoothstep(0.61 - soft, 0.61 + soft, e3), seam = (e - 0.50) / (0.012 + px * 0.8);
-  c *= mix(vec3(0.72, 0.715, 0.70), vec3(1.10, 1.11, 1.06), pale) * (1.0 - 0.20 * exp(-seam * seam) * f1); c *= mix(vec3(1.0), vec3(0.58, 0.57, 0.54), deep * (1.0 - 0.55 * pale)); c = mix(c, vec3(0.175, 0.178, 0.150) * (0.8 + 0.4 * n4), white * (0.42 + 0.30 * own.z)); high_ += 0.0012 * (pale + white) - 0.0016 * deep;
+  c *= mix(vec3(0.72, 0.715, 0.70), vec3(1.10, 1.11, 1.06), pale) * (1.0 - 0.20 * exp(-seam * seam) * f1); c *= mix(vec3(1.0), vec3(0.58, 0.57, 0.54), deep * (1.0 - 0.55 * pale)); c = mix(c, vec3(0.98, 1.0, 0.84) * min(0.178, dot(c, vec3(0.3, 0.6, 0.1)) * 1.6 + 0.012) * (0.72 + 0.32 * n4 + 0.28 * n5 + 0.9 * grit), white * (0.48 + 0.30 * own.z)); high_ += 0.0012 * (pale + white) - 0.0016 * deep;
   /* where the rain runs down it: straight, with a ragged rim */
   vec3 q = p + vec3(w.z * 0.05 + w.x * 0.06, 0.0, w.y * 0.06); float run = bs_n(q * vec3(6.2, 0.20, 6.2) + 9.0) * 0.80 + bs_n(q * vec3(17.0, 0.7, 17.0) + 57.0) * 0.20; c *= mix(vec3(1.0), vec3(0.36, 0.37, 0.33), 0.80 * smoothstep(0.60, 0.70, run + (n4_ - 0.5) * 0.14 + (n5 - 0.5) * 0.08));
   /* wrinkles round the stem, long shallow ones and short sharp lips */
@@ -357,7 +357,11 @@ void main(){
     if (skin_) c *= K_barkSun;
     { float l_ = dot(c, vec3(0.3, 0.6, 0.1)); c = mix(c, l_ * mix(vec3(1.16, 1.0, 0.66), vec3(1.10, 1.0, 0.70), pale_), K_barkTone); }
     /* rough bark: grey-green crusts sit on its plates, not in the furrows, in companies, most on an old stem and up to where the crown begins */
-    if (pale_ < 0.5 && uBarkTint.r < 3.0 && K_barkLichen > 0.0) { float co_ = bk_n(vPos * vec3(1.3, 0.8, 1.3) + 61.0), bit_ = bk_n(vPos * 17.0 + 7.0), at_ = co_ * 0.62 + bit_ * 0.30 + m.a * 0.34 + 0.10 * vRind.w + 0.10 * vRind.z - Ng.z * 0.07, s_ = 0.03 + px_ * 1.2; c = mix(c, vec3(0.112, 0.118, 0.080) * (0.7 + 0.6 * bit_) * mix(0.6, 1.1, m.a), K_barkLichen * 0.50 * smoothstep(0.80 - s_, 0.80 + s_, at_)); }
+    if (pale_ < 0.5 && uBarkTint.r < 3.0 && K_barkLichen > 0.0) {
+      /* one noise as wide as a hand, laid on at one fixed grey, stood on the dark side of a trunk like dabs of paint, three times lighter than the bark. They are rosettes no larger than coins that crumble at the rim, gathered in companies, and never lighter than some two of the barks they sit on */
+      float co_ = bk_n(vPos * vec3(1.3, 0.8, 1.3) + 61.0), bit_ = bk_n(vPos * 17.0 + 7.0), f1_ = 1.0 - smoothstep(0.006, 0.020, px_), f2_ = 1.0 - smoothstep(0.002, 0.007, px_), coin_ = mix(0.5, bk_n(vPos * 47.0 + 19.0), f1_), crumb_ = mix(0.5, bk_n(vPos * 131.0 + 5.0), f2_);
+      float at_ = co_ * 0.56 + bit_ * 0.12 + coin_ * 0.30 + crumb_ * 0.15 + m.a * 0.34 + 0.10 * vRind.w + 0.10 * vRind.z - Ng.z * 0.07, s_ = 0.045 + 0.05 * (1.0 - f1_) + px_ * 1.2, dark_ = dot(c, vec3(0.3, 0.6, 0.1));
+      vec3 crust_ = vec3(0.98, 1.04, 0.74) * min(0.112, dark_ * 1.75 + 0.012) * (0.72 + 0.34 * coin_ + 0.26 * crumb_) * mix(0.6, 1.1, m.a); c = mix(c, crust_, K_barkLichen * 0.62 * smoothstep(0.83 - s_, 0.83 + s_, at_)); }
     c *= mix(vec3(1.0), tr_rind(vRind.x) * mix(vec3(1.05, 1.0, 0.92), vec3(0.95, 1.0, 1.05), vRind.y), K_barkOwn);
     c.b = min(c.b, c.r * 0.88); c.g = min(c.g, c.r * mix(1.04, 0.97 + 0.07 * K_barkDrawn, pale_));
     /* toward the ground bark drinks: dark and damp to the knee, in tongues to the breast */
@@ -685,6 +689,8 @@ void main(){ vec3 c; vec4 s; float deep; if (!look(vEye, 1, 0.5, c, s, deep)) di
     const part = ([at, len]) => new Uint8Array(buf, base + at, len);
     const picture = (r) => createImageBitmap(new Blob([part(r)], { type: 'image/webp' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
     const textures = await Promise.all(meta.textures.map(async (t) => ({ c: await picture(t.c), s: await picture(t.s), cut: t.cut, far: t.far }))), kinds = meta.species.length;
+    /* the twigs of a spruce, drawn anew needle by needle (tools/trees/needles.py); without the two files the old ones stay */
+    if (SK.oldNeedles !== 1) try { const get = async (q) => { const r = await fetch('assets/spruce_' + q + '.webp'); if (!r.ok) throw 0; return createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); }, [c, s] = await Promise.all([get('c'), get('s')]), cut = [0.872, 0.904, 0.886, 0.864, 0.934, 1.009, 1.051, 1.414]; textures[meta.species.indexOf('spruce')] = { c, s, cut, far: cut }; } catch (e) { console.warn('the old needles stay'); }
     /* a tree that died standing is the wood of a living one and not one leaf: the same mesh, its leaves left out. Their names begin as that of the dead spruce does, so nobody counts on a crown there (25-forest, 06b) */
     for (const [of, name] of [['beech_x', 'snag_b'], ['oak_w', 'snag_o']]) { const t = meta.trees.find((q) => q.name === of); if (t) meta.trees.push(Object.assign({}, t, { name, levels: t.levels.map((l) => Object.assign({}, l, { i: [l.i[0], l.woodTris * 12] })) })); }
     const byName = {}; meta.trees.forEach((t, i) => { byName[t.name] = i; t.kind_ = kindOf(t); for (const l of t.levels) { l.vertices = part(l.v); l.indices = part(l.i); } });

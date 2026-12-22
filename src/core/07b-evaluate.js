@@ -170,7 +170,7 @@ vec3 tr_crownFar(vec3 P, vec3 N, vec3 V, vec3 albedo, float open, float sun, flo
   const vec3 w_ = vec3(0.2126, 0.7152, 0.0722); float d = length(P - uCamPos);
   vec4 roof = uOccOn > 0.5 ? sk_occ(P.xz) : vec4(0.0); float among = max(roof.r, 0.85 * sk_inWood(P.xz)), tall = (P.y - roof.a) / max(roof.b, 5.0);
   float own_ = sin(P.x * 0.31 + P.z * 0.17) * sin(P.z * 0.27 - P.x * 0.13), st_ = sin(P.x * 0.052 + 1.7 * sin(P.z * 0.031)) * sin(P.z * 0.047 + 1.3 * sin(P.x * 0.023 + 2.0));
-  float outer = 1.0 - sk_inWood(uCamPos.xz), grain = pow(clamp(dot(albedo, vec3(0.3, 0.6, 0.1)) / 0.056, mix(0.45, 0.22, outer), mix(1.8, 2.6, outer)), mix(0.8, 1.0, outer));
+  float outer = 1.0 - sk_inWood(uCamPos.xz), grain = pow(clamp(dot(albedo, vec3(0.3, 0.6, 0.1)) / 0.056, mix(0.45, 0.22, outer), mix(1.8, 2.6, outer)), mix(0.8, mix(1.0, 0.45, K_kindEven), outer));
   vec3 a = mix(vec3(0.029, 0.0442, 0.0222), vec3(0.0285, 0.0375, 0.0240), needle) * grain * (1.0 + 0.12 * own_ + 0.07 * st_) * mix(vec3(1.0), vec3(1.07, 1.0, 0.94), 0.6 * own_);
   a = sk_fresh(a, (1.0 - sk_inWood(uCamPos.xz)) * (1.0 - smoothstep(30.0, 140.0, d)));      /* colour goes with every hundred steps, it never grows */
   /* from open land a wood is a crowd of single trees, a yellow one beside a blue one, and its leaves are as light as leaves are */

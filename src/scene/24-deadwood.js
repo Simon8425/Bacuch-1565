@@ -155,7 +155,7 @@ void main(){
   float creep_ = 0.5, soil_ = 0.0; if (vOver < 0.22) { creep_ = n3(vPos * vec3(7.5, 3.0, 7.5) + 5.0) * 0.45 + n3(vPos * 24.0 + 11.0) * 0.33 + mix(0.5, n3(vPos * 73.0 + 3.0), 1.0 - smoothstep(0.006, 0.016, length(fwidth(vPos)))) * 0.22; float rim_ = 0.003 + 1.2 * 0.040 * smoothstep(0.36, 0.72, creep_); soil_ = 1.0 - smoothstep(rim_ - 0.004, rim_ + 0.010, vOver); }
   vec3 Ng = normalize(vNormal), P = vPos, dx = dFdx(P), dy = dFdy(P); float px = length(fwidth(P)), kind = vUv.z; if (kind > 1.5 && kind < 2.5 && dot(Ng, uCamPos - P) < 0.0) Ng = -Ng;      /* the earth between torn-up roots is seen from either side: with its back to the light it was a black disc */
   vec2 ux = dFdx(vUv.xy), uy = dFdy(vUv.xy); vec3 Tu = dx * uy.y - dy * ux.y, Tv = dy * ux.x - dx * uy.x; float inv_ = inversesqrt(max(max(dot(Tu, Tu), dot(Tv, Tv)), 1e-20)); Tu *= inv_; Tv *= inv_; if (dot(cross(dx, dy), Ng) < 0.0) { }
-  float mid = n3(P * 0.9 + 3.0), small = n3(P * 3.1 + 7.0), fine = n3(P * 11.0), h = 0.5, rough = 0.9, ao = vUv.w; vec3 c; vec2 b = vec2(0.0);
+  float mid = n3(P * 0.9 + 3.0), small = n3(P * 3.1 + 7.0), fine = n3(P * 11.0), h = 0.5, rough = 0.9, ao = vUv.w, silver_ = 0.0; vec3 c; vec2 b = vec2(0.0);
   if (kind < 0.5) {
     /* bark: furrowed where it still holds, gone in plates where it has let go and the grey wood lies bare */
     float L = vOwn.x < 0.5 ? S_bark_brown : vOwn.x < 1.5 ? S_bark_oak : S_bark_moss, Z = 1.0; vec3 at = vec3(vUv.xy / Z, L); vec4 t = texture(uAlbedo, at), s = texture(uSurface, at); c = t.rgb * mix(1.0, s.a, 0.7) * vec3(0.88, 0.82, 0.76); h = t.a;      /* a fallen trunk has gone grey-brown in the damp; at the old shade it shone like sanded pine */ b = (s.rg * 2.0 - 1.0) * 1.5;
@@ -166,7 +166,11 @@ void main(){
     /* where the bark has let go: plates with a torn rim that runs along the fibres, never the straight sides of a sheet of chance */
     vec3 tear_ = P + (vec3(n3(P * 5.3 + 3.0), n3(P * 5.3 + 43.0), n3(P * 5.3 + 83.0)) - 0.5) * 0.42; float off = smoothstep(0.56, 0.61, n3(tear_ * 1.7 + vOwn.y * 31.0) * 0.56 + small * 0.20 + (1.0 - h) * 0.14 + (grain - 0.5) * 0.30 + (fine - 0.5) * 0.10 + vOwn.z * 0.12 + 0.04);
     vec3 bare = mix(vec3(0.070, 0.054, 0.038), vec3(0.185, 0.160, 0.130), smoothstep(0.36, 0.64, grain)) * mix(0.8, 1.12, mid) * (1.0 - 0.72 * crack);
-    c = mix(c, bare, off); b = mix(b, vec2((g_noise(g * vec2(1.7, 1.3) + vec2(0.5, 0.0)) - g_noise(g * vec2(1.7, 1.3) - vec2(0.5, 0.0))) * 1.5 * f1_, 0.0), off); h = mix(h, 0.3 + 0.3 * grain, off);
+    /* What one sees of such a trunk from five steps on: long drying splits as deep as a finger, and broad threads of silver and brown between them. All the grain above is finer than that, it went out with the distance and left a post of clay */
+    float long_ = g_noise(vec2(across_ * 6.5, vUv.y * 0.28) + 211.0) * 0.6 + g_noise(vec2(across_ * 17.0, vUv.y * 0.70) + 157.0) * 0.4, c3_ = g_noise(vec2(across_ * 11.0, vUv.y * 0.36) + 131.0) - 0.5, w3_ = 0.045 + px * 11.0,
+      split_ = (1.0 - smoothstep(w3_ * 0.30, w3_, abs(c3_))) * min(1.0, 0.045 / w3_ * 1.7) * smoothstep(0.36, 0.52, g_noise(vec2(vUv.x * 2.3, vUv.y * 0.8) + 171.0));
+    bare = mix(bare, dot(bare, vec3(0.3, 0.6, 0.1)) * vec3(1.05, 1.0, 0.91), 0.75) * mix(0.58, 1.34, smoothstep(0.30, 0.70, long_)) * (1.0 - 0.82 * split_);
+    c = mix(c, bare, off); b = mix(b, vec2((g_noise(g * vec2(1.7, 1.3) + vec2(0.5, 0.0)) - g_noise(g * vec2(1.7, 1.3) - vec2(0.5, 0.0))) * 1.5 * f1_ + clamp(c3_ / w3_, -1.0, 1.0) * (1.0 - smoothstep(w3_ * 0.6, w3_ * 1.8, abs(c3_))) * 1.1 + (g_noise(vec2(across_ * 17.0 + 0.4, vUv.y * 0.70) + 157.0) - g_noise(vec2(across_ * 17.0 - 0.4, vUv.y * 0.70) + 157.0)) * 0.9, 0.0), off); h = mix(h, (0.3 + 0.3 * grain) * (1.0 - 0.6 * split_), off); silver_ = off;
     /* the edge of a plate stands proud and throws a little dark under itself */
     c *= 1.0 - 0.55 * smoothstep(0.0, 0.5, off) * (1.0 - smoothstep(0.5, 1.0, off));
     /* the foot of it, where it stood in the ground or tore out of it: the earth still clings in a crust that thins out up the stem, never clean bark standing out of the soil */
@@ -185,7 +189,7 @@ void main(){
       /* stones it tore up with it, pale grey in the dark loam, and the hair of fine roots */
       { float st_ = smoothstep(0.7, 0.76, n3(P * 7.5 + 3.0) * 0.75 + n3(P * 21.0) * 0.25); c = mix(c, vec3(0.2, 0.19, 0.17) * (0.7 + 0.5 * n3(P * 40.0)), st_); float rt_ = smoothstep(0.82, 0.9, g_noise(vec2(dot(P, vec3(0.7, 0.2, 0.7)) * 60.0, P.y * 6.0))) * (1.0 - st_); c = mix(c, vec3(0.16, 0.12, 0.085), rt_ * 0.7); } } h = t.a; b = (s.rg * 2.0 - 1.0) * 1.8;
   } else { float r_ = vUv.x; c = mix(vec3(0.23, 0.205, 0.165), mix(vec3(0.135, 0.100, 0.068), vec3(0.07, 0.056, 0.044), smoothstep(0.3, 0.9, fract(r_ * 4.0 + 0.2 * mid))), 1.0 - smoothstep(0.82, 0.95, r_)) * (0.75 + 0.4 * fine); rough = 0.7; }
-  if (kind < 1.5 || kind > 2.5) c = mix(c, dot(c, vec3(0.3, 0.6, 0.1)) * vec3(1.15, 0.99, 0.62), K_deadTone);
+  if (kind < 1.5 || kind > 2.5) c = mix(c, dot(c, vec3(0.3, 0.6, 0.1)) * vec3(1.15, 0.99, 0.62), K_deadTone * (1.0 - 0.8 * silver_));
   /* moss: a thick pelt along the back, running down the flanks in tongues, thin on what was torn open last */
   float above = vOver, wood = uOccOn > 0.5 ? sk_occ(P.xz).r : 0.0;
   float tongue = g_noise(vec2(vUv.y * 2.3, vOwn.y * 17.0)) * 0.55 + small * 0.3 + mid * 0.35, moss = smoothstep(0.53, 0.74, Ng.y * 0.52 + tongue * 0.62 + (0.5 - h) * 0.12 + vOwn.z * -0.05 + 0.10 * (1.0 - smoothstep(0.0, 0.5, above)) - (kind > 0.5 ? 0.22 : 0.0)) * (kind > 2.5 ? 0.0 : 1.0) * (0.35 + 0.65 * vOwn.y) * smoothstep(-0.35, 0.15, Ng.y) * smoothstep(0.36, 0.54, g_noise((P.xz + (vec2(n3(P * 4.3 + 11.0), n3(P * 4.3 + 23.0)) - 0.5) * 0.7 + (vec2(n3(P * 17.0 + 1.0), n3(P * 17.0 + 8.0)) - 0.5) * 0.16) * 1.5 + 61.0) * 0.62 + g_noise(P.xz * 5.2 + 17.0) * 0.38);
