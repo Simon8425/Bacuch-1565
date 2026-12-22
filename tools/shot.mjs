@@ -86,6 +86,7 @@ const myTurn = () => {
   leaveQueue();
   process.on('exit', () => { try { if (Number(readFileSync(join(LOCK, 'pid'), 'utf8')) === process.pid) rmSync(LOCK, { recursive: true, force: true }); } catch {} });
 }
+console.log('began');
 await serveSelf();
 /* CHROME=<path> names another browser. Without Playwright's own build the Chrome of this computer is taken, with a fresh profile of its own like the other */
 const BIN = process.env.CHROME || [`${homedir()}/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
