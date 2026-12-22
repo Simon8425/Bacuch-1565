@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><title>How near the packed pictures come to the plain ones</title>
+<!-- node tools/shot.mjs "http://localhost:5188/<folder of this clone>/tools/gpu/pack.html" plan.json out   with { "steps": [ { "viewport": [64, 64, 1], "url": "", "label": "pack", "eval": "__sk.result" } ] }
+     Packs the leaves of the trees and the photographed grounds as the game does (src/core/01b-pack.js), reads them back and says how far each number is off: decibels, and the largest miss of 255 -->
+<canvas width="64" height="64"></canvas>
+<script src="../../src/core/00-math.js"></script><script src="../../src/core/00z-profile.js"></script><script src="../../src/core/01-gl.js"></script><script src="../../src/core/01b-pack.js"></script>
+<script>
+(async () => {
+  const SK = window.SK, out = {}; try {
+    const gl = SK.glx.context(document.querySelector('canvas')); if (!SK.pack.can(gl)) throw new Error('no BC7 here');
+    const FS = `precision highp float; precision highp sampler2DArray; uniform sampler2D uA; uniform sampler2DArray uB; uniform int uLod, uLayer, uSrgb; out vec4 o;
+vec3 up(vec3 c){ return mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-6)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
+void main(){ ivec2 p = ivec2(gl_FragCoord.xy); vec4 a = texelFetch(uA, p, uLod), b = texelFetch(uB, ivec3(p, uLayer), uLod); if (uSrgb == 1) { a.rgb = up(a.rgb); b.rgb = up(b.rgb); } o = (a - b) * 255.0; }`;
+    const diff = new SK.Program(gl, SK.GLSL_FULLSCREEN_VS, FS, 'diff'), vao = gl.createVertexArray(), fbo = gl.createFramebuffer();
+    const compare = (name, pictures, size, srgb) => {
+      const stack = SK.pack.array(gl, { size, layers: pictures.length, srgb }), rows = []; let ms = 0;
+      const far = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, far); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, size, size); const px = new Float32Array(size * size * 4);
+      pictures.forEach((pic, i) => {
+        const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, Math.log2(size) + 1, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, size, size); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, pic); gl.generateMipmap(gl.TEXTURE_2D); gl.bindTexture(gl.TEXTURE_2D, null);
+        const t0 = performance.now(); SK.pack.lay(gl, stack, i, t); ms += performance.now() - t0;
+        for (const lod of [0, 2]) {
+          const q = size >> lod; gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, far, 0); gl.viewport(0, 0, q, q); gl.bindVertexArray(vao); diff.use().set('uA', 1).set('uB', 2).set('uLod', lod).set('uLayer', i).set('uSrgb', srgb ? 1 : 0); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, t); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, stack.tex); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.readPixels(0, 0, q, q, gl.RGBA, gl.FLOAT, px);
+          const s = [0, 0, 0, 0], m = [0, 0, 0, 0]; for (let k = 0; k < q * q * 4; k++) { const v = px[k]; s[k & 3] += v * v; if (Math.abs(v) > m[k & 3]) m[k & 3] = Math.abs(v); } rows.push(`${i}/${lod} ` + s.map((v, c) => (10 * Math.log10(65025 / Math.max(v / (q * q), 1e-6))).toFixed(1) + '(' + m[c].toFixed(0) + ')').join(' '));
+        }
+        gl.deleteTexture(t); if (pic.close) pic.close();
+      });
+      out[name] = { msLayer: +(ms / pictures.length).toFixed(1), rows, error: gl.getError() }; gl.deleteTexture(stack.tex); gl.deleteTexture(far);
+    };
+    const file = async (f) => { const b = await (await fetch('../../assets/' + f)).arrayBuffer(), n = new DataView(b).getUint32(0, true); return { b, base: 4 + n, meta: JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))) }; }, open = (f, r) => createImageBitmap(new Blob([new Uint8Array(f.b, f.base + r[0], r[1])], { type: 'image/webp' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    const T = await file('trees_hero4.bin'), of = (k) => Promise.all(T.meta.textures.map((t) => open(T, t[k])));
+    compare('leaves colour', await of('c'), 1024, true); compare('leaves shape', await of('s'), 1024, false);
+    const S = await file('scans.bin'); out.scans = { side: S.meta.side, n: S.meta.scans.length, names: S.meta.scans.map((s) => s.name).join(' ') };
+    const some = S.meta.scans.filter((_, i) => i % 5 === 0); compare('grounds', await Promise.all(some.map((s) => open(S, s.c))), S.meta.side, true); out.tools = SK.pack.done(gl);
+  } catch (e) { out.error = String(e && e.stack || e); }
+  window.__sk = { ready: true, result: out };
+})();
+</script>

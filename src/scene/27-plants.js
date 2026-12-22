@@ -1310,13 +1310,8 @@ void main(){
       const buf = await res.arrayBuffer(), n0 = new DataView(buf).getUint32(0, true), lib = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n0)));
       const part = ([at, len]) => new Uint8Array(buf, 4 + n0 + at, len), picture = (r) => createImageBitmap(new Blob([part(r)], { type: 'image/webp' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
       const array = async (list, size, srgb) => {
-        const pics = await Promise.all(list.map(picture)), tex = gl.createTexture(); gl.activeTexture(gl.TEXTURE15); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
-        gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.log2(size) + 1, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, size, size, pics.length);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-        pics.forEach((p, i) => { gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); p.close(); }); gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
-        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, v);
-        const aniso = gl.getExtension('EXT_texture_filter_anisotropic'); if (aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, (SK.sown && SK.sown('sharp') ? 8 : 4));
-        gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); return tex;
+        const pics = await Promise.all(list.map(picture)), s = SK.pack.stack(gl, { size, layers: pics.length, srgb, wrap: gl.CLAMP_TO_EDGE, aniso: SK.sown && SK.sown('sharp') ? 8 : 4 });
+        pics.forEach((p, i) => { s.put(i, p); p.close(); }); return s.finish();
       };
       const floraC = await array([...lib.layers, ...lib.plants.filter((p) => p.c)].map((p) => p.c), 512, true), floraN = await array(lib.plants.filter((p) => p.n).map((p) => p.n), 256, false);
       const grownOf = (name, v, li) => { const p = lib.plants.find((q) => q.name === name && q.variant === v); return { vertices: part(p.levels[li].v), indices: part(p.levels[li].i), count: p.levels[li].i[1] / 4 }; };

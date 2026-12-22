@@ -12,20 +12,20 @@ void main(){ ivec2 p = ivec2(gl_FragCoord.xy); int n = textureSize(uC, 0).x; vec
     const res = await fetch(file); if (!res.ok) throw new Error(`${file} is missing`);
     const buf = await res.arrayBuffer(), len = new DataView(buf).getUint32(0, true), meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len))), N = meta.side, n = meta.scans.length, all = n + painted.length, base = 4 + len;
     const open = (r) => createImageBitmap(new Blob([new Uint8Array(buf, base + r[0], r[1])], { type: 'image/webp' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-    const aniso = gl.getExtension('EXT_texture_filter_anisotropic'), make = (f) => { const t = gl.createTexture(), K = gl.TEXTURE_2D_ARRAY; gl.activeTexture(gl.TEXTURE15); gl.bindTexture(K, t); gl.texStorage3D(K, Math.log2(N) + 1, f, N, N, all); gl.texParameteri(K, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(K, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(K, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(K, gl.TEXTURE_WRAP_T, gl.REPEAT); if (aniso) gl.texParameterf(K, aniso.TEXTURE_MAX_ANISOTROPY_EXT, (SK.sown && SK.sown('sharp') ? 16 : 10)); gl.bindTexture(K, null); return t; };
-    const A = make(gl.SRGB8_ALPHA8), B = make(gl.RGBA8), p = new SK.Program(gl, SK.GLSL_FULLSCREEN_VS, JOIN, 'scans-join'), vao = gl.createVertexArray(), fbo = gl.createFramebuffer(), T = [0, 1].map(() => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST); return t; });
+    const aniso = SK.sown && SK.sown('sharp') ? 16 : 10, stackA = SK.pack.stack(gl, { size: N, layers: all, srgb: true, aniso }), stackB = SK.pack.stack(gl, { size: N, layers: all, aniso }), A = stackA.tex, B = stackB.tex;      /* packed, a layer at a time (01b) */
+    const p = new SK.Program(gl, SK.GLSL_FULLSCREEN_VS, JOIN, 'scans-join'), vao = gl.createVertexArray(), T = [0, 1].map(() => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST); return t; });
     const pictures = meta.scans.map((s) => Promise.all([open(s.c), open(s.s)]));
     for (let i = 0; i < n; i++) {
       const pair = await pictures[i]; gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       for (const k of [0, 1]) { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, T[k]); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, pair[k]); pair[k].close(); }
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, N, N); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.bindVertexArray(vao); p.use().set('uC', 0).set('uS', 1);
-      for (const [w, t] of [[0, A], [1, B]]) { gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t, 0, i); p.set('uWhich', w); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+      gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+      [stackA, stackB].forEach((s, w) => s.draw(i, () => { gl.bindVertexArray(vao); p.use().set('uC', 0).set('uS', 1).set('uWhich', w); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T[0]); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, T[1]); gl.drawArrays(gl.TRIANGLES, 0, 3); }));
     }
-    gl.bindVertexArray(null); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fbo); for (const k of [0, 1]) { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, null); gl.deleteTexture(T[k]); }
-    painted.forEach((q, i) => { const two = q.paint(N); gl.activeTexture(gl.TEXTURE15); [A, B].forEach((t, k) => { gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, n + i, N, N, 1, gl.RGBA, gl.UNSIGNED_BYTE, two[k]); }); meta.scans.push({ name: q.name, size: q.size }); });
-    gl.activeTexture(gl.TEXTURE15); for (const t of [A, B]) { gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); } gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); gl.enable(gl.DEPTH_TEST);
+    gl.bindVertexArray(null); gl.bindFramebuffer(gl.FRAMEBUFFER, null); for (const k of [0, 1]) { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, null); gl.deleteTexture(T[k]); }
+    painted.forEach((q, i) => { const two = q.paint(N); [stackA, stackB].forEach((s, k) => s.put(n + i, two[k])); meta.scans.push({ name: q.name, size: q.size }); });
+    stackA.finish(); stackB.finish(); gl.enable(gl.DEPTH_TEST);
     const at = {}; meta.scans.forEach((s, i) => { at[s.name] = { layer: i, size: s.size }; });
-    return { A, B, at, names: meta.scans, bind(unitA, unitB) { gl.activeTexture(gl.TEXTURE0 + unitA); gl.bindTexture(gl.TEXTURE_2D_ARRAY, A); gl.activeTexture(gl.TEXTURE0 + unitB); gl.bindTexture(gl.TEXTURE_2D_ARRAY, B); } };
+    return { A, B, at, names: meta.scans, relay(layer, pair) { [stackA, stackB].forEach((s, k) => { s.put(layer, pair[k]); s.finish(); }); }, bind(unitA, unitB) { gl.activeTexture(gl.TEXTURE0 + unitA); gl.bindTexture(gl.TEXTURE_2D_ARRAY, A); gl.activeTexture(gl.TEXTURE0 + unitB); gl.bindTexture(gl.TEXTURE_2D_ARRAY, B); } };
   };
   /* Six metres of meadow seen from straight above, tuft by tuft and blade by blade, for the grass far off (20-terrain.js, "the standing sward").
      First picture: how high it stands at each point (alpha). Second: the dice of the tuft, dead straw or living leaf, how far up its blade, how deep among the others */

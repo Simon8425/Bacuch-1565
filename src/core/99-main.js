@@ -28,6 +28,7 @@
     const gl = SK.glx.context(canvas);
     if (!gl) throw new Error('This scene needs WebGL 2 with floating point render targets.');
     timings.recalled = await SK.Program.recall(gl);      /* the shader texts of the last visit go to the driver before anything else (01-gl) */
+    SK.pack.ready(gl);
     const engine = await timed('shaders', () => SK.createRenderer(gl, canvas));
     await progress('Painting timber, thatch and leaves', 0.08);
     const textures = await timed('textures', () => SK.createTextures(gl, num('tex', SK.PROFILE.tex), (k) => { bar.style.transform = `scaleX(${0.08 + k * 0.52})`; }));
@@ -56,7 +57,7 @@
     }
 
     await progress('Letting the light in', 0.97);
-    if (SK.fetchPictures) await timed('tree pictures', SK.fetchPictures);
+    if (SK.fetchPictures) await timed('tree pictures', SK.fetchPictures); timings.packed = SK.pack.done(gl);
     try { if (engine.early) engine.early(); } catch (err) { errors.push('early: ' + (err && err.message || err)); console.error(err); }
     await timed('shaders', async () => { for (const e of await SK.Program.settle(gl)) errors.push(String(e.message || e)); });
     try { await timed('world light: what stands where', () => engine.world.build(ctx, (x, z, size, F) => engine.roofs(x, z, size, F))); await timed('nooks', () => engine.nooks.build((...a) => engine.roofs(...a), SK.land.height, SK.models.list)); await timed('world light', () => { engine.world.cast(sky, engine.sky.cube, sky.skyK); engine.nooks.cast(sky, engine.sky.cube, sky.skyK); engine.finish(); }); } catch (err) { errors.push('world light: ' + (err && err.stack || err)); console.error(err); }
