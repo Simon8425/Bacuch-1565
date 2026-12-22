@@ -116,6 +116,9 @@ vec4 sk_lichen(vec3 p, vec3 n, float grain, float much){
 ${SK.GLSL_FRAME}
 ${SK.GLSL_LIGHTING}
 #define NO_CROWNS
+#ifndef PLATE_PART
+#define PLATE_PART 0
+#endif
 #ifdef SUN_OWN
 uniform highp sampler2D uSunSeen;
 #endif
@@ -128,6 +131,7 @@ out vec4 outColor;
 #endif
 #ifdef SOFT_HERE
 uniform highp sampler2DArray uSoft; uniform vec2 uDeep; uniform float uSoftOn;
+const float K_softTurn = ${(SK.SOFTTURN || 0.88).toFixed(3)};      /* cosine: a point borrows only from one whose skin looks the same way, else the grain under an eave ran together */
 float deep_(ivec2 p){ return uDeep.y / (texelFetch(uGZ, p, 0).r * 2.0 - 1.0 + uDeep.x); }
 #endif
 vec3 unfold(vec2 p){ p = p * 2.0 - 1.0; vec3 n = vec3(p, 1.0 - abs(p.x) - abs(p.y)); float t = max(-n.z, 0.0); n.x += n.x >= 0.0 ? -t : t; n.y += n.y >= 0.0 ? -t : t; return normalize(n); }
@@ -152,7 +156,10 @@ float sk_touch(vec3 P, vec3 Ng, vec3 to){
 }
 #endif
 void main(){
-  ivec2 p = sk_spot(); vec4 a = texelFetch(uG0, p, 0); if (a.a <= 0.0) discard; sk_dry = uLoom.x > 1;
+  ivec2 p = sk_spot(); vec4 a = texelFetch(uG0, p, 0); sk_dry = uLoom.x > 1;
+#if PLATE_PART == 0
+  if (a.a <= 0.0) discard;
+#endif
   vec4 b = texelFetch(uG1, p, 0), c = texelFetch(uG2, p, 0); float z = texelFetch(uGZ, p, 0).r;
   vec4 w = uBack * vec4(((vec2(p) + 0.5) / vec2(textureSize(uGZ, 0))) * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
   int code = int(c.a * 255.0 + 0.5), kind = code & 15; SKSurface s;
@@ -162,21 +169,33 @@ void main(){
      thing: a neighbour that never looked has nothing to tell, and a blade in the shade would catch false sun from it */
   float family = kind >= 10 ? 8.0 + float(kind) : dot(s.Ng, uSunDir) > -0.05 || s.thin > 0.0 ? 2.0 : 4.0;
   vec2 alike = step(vec2(abs(dFdx(family)), abs(dFdy(family))), vec2(0.5)) * step(vec2(abs(dFdx(dist)), abs(dFdy(dist))), vec2(0.06 + dist * 0.03));
+#if PLATE_PART == 1
+  kind &= 3; s.thin = 0.0;
+#elif PLATE_PART == 2
+  kind = 4 | (kind & 1);
+#elif PLATE_PART == 3
+  kind = 8 | (kind & 7);
+#endif
   if (uFeetAt.x < 1e8 && (kind == 3 || kind == 4 || kind == 5 || kind >= 8)) { float k = 1.0 - smoothstep(20.0, 27.0, distance(s.P.xz, uFeetAt.zw)); if (k > 0.0) { float up_ = kind == 3 || uOccOn < 0.5 ? 0.0 : smoothstep(0.04, 0.55, s.P.y - sk_occ(s.P.xz).a); sk_foot = mix(1.0, textureLod(uFeet, (s.P.xz - uFeetAt.xy) / 64.0, 0.0).a, k * (1.0 - up_)); } }
 #ifdef SOFT_ONLY
   if (kind > 3 || s.thin > 0.0) discard;
+  { int which_; if (uRoomN > 0 && sk_inRoom(s.P + s.Ng * 0.12, which_) > 0.0) { outA = vec4(0.0, 0.0, 0.0, -1.0); outB = outC = vec4(0.0); return; } }      /* under a roof: nobody may borrow from here */
 #endif
 #ifdef SOFT_HERE
   /* THE SOFT LIGHT, BROUGHT UP. Of the four points lit at half the size those count that are the same sort of thing, as deep and turned the same way. What was found there is given this point's own slope and own hollows.
      Where none is like it (an edge, a post, a stone in the grass) nothing is borrowed: the point works out its own, as every point did before */
-  if (uSoftOn > 0.5 && kind <= 3 && s.thin <= 0.0) {
+  bool out_ = true;
+#ifndef NO_ROOMS
+  int which_; if (uRoomN > 0 && uSoftOn > 0.5 && kind <= 3) out_ = sk_inRoom(s.P + s.Ng * 0.12, which_) <= 0.0;      /* the soft light was asked for as it is out of doors: under a roof a point works out its own */
+#endif
+  if (uSoftOn > 0.5 && out_ && kind <= 3 && s.thin <= 0.0) {
     ivec2 t0 = p >> 1, size = textureSize(uSoft, 0).xy; float d = deep_(p), all_ = 0.0, y_ = max(dot(s.albedo, vec3(0.2126, 0.7152, 0.0722)), 0.009); vec4 A_ = vec4(0.0), B_ = vec4(0.0), C_ = vec4(0.0);
     /* even points were lit themselves, odd ones lie between two */
     ivec2 odd = p & 1; int many = 1 + odd.x + odd.y + odd.x * odd.y;
     for (int i = 0; i < many; i++) { ivec2 o = many == 4 ? ivec2(i & 1, i >> 1) : odd * i, t = t0 + o; if (any(greaterThanEqual(t, size))) continue; ivec2 q = t * 2;
       vec4 c_ = texelFetch(uG2, q, 0); int k_ = int(c_.a * 255.0 + 0.5) & 15; if (k_ != kind || c_.g > 0.0) continue;
       vec4 b_ = texelFetch(uG1, q, 0); vec3 Ng_ = unfold(b_.zw), N_ = unfold(b_.xy); float turn = dot(Ng_, s.Ng), off = abs(deep_(q) - d) / d; if (turn < 0.90 || off > 0.02) continue;
-      vec4 a_ = texelFetch(uG0, q, 0), S_ = texelFetch(uSoft, ivec3(t, 0), 0); float ao_ = (a_.a - 0.02) / 0.98, n_ = max(dot(N_, s.N), 0.0), w_ = (1.0 - off * 50.0) * n_ * n_ * n_ * n_; if (w_ < 0.05) continue;
+      vec4 a_ = texelFetch(uG0, q, 0), S_ = texelFetch(uSoft, ivec3(t, 0), 0); float ao_ = (a_.a - 0.02) / 0.98, n_ = max(dot(N_, s.N), 0.0), w_ = (1.0 - off * 50.0) * n_ * n_ * n_ * n_; if (n_ < K_softTurn || w_ < 0.05 || S_.a < 0.0) continue;
       vec3 a2 = a_.rgb * a_.rgb; float lift = (0.62 + 0.38 * s.N.y) / (0.62 + 0.38 * N_.y);
       vec3 own = sk_creased(s.ao * S_.a, s.albedo) / max(sk_creased(ao_ * S_.a, a2), vec3(0.05)); own *= pow(clamp(y_ / max(dot(a2, vec3(0.2126, 0.7152, 0.0722)), 0.009), 0.2, 5.0), (kind <= 2 ? -K_houseSoft : -0.5 * K_houseSoft) * sk_openLand(s.P.xz));
       A_ += vec4(S_.rgb * clamp(own * lift, 0.3, 3.0), S_.a) * w_; B_ += texelFetch(uSoft, ivec3(t, 1), 0) * w_; C_ += texelFetch(uSoft, ivec3(t, 2), 0) * w_; all_ += w_; }
@@ -191,8 +210,21 @@ void main(){
   outA = sk_softA; outB = sk_softB; outC = sk_softC;
 #else
   outColor = vec4(lit_, uLoom.x > 1 ? clamp(sk_sunSeen, 0.0, 1.0) : kind >= 10 ? 2.0 + q.x * 45.0 + q.y : 1.0);
+  ${SK.PERF && SK.PERF.softShow ? 'outColor.rgb = kind > 3 ? vec3(0.0, 0.0, 0.5) : s.thin > 0.0 ? vec3(0.5, 0.0, 0.5) : sk_softOn ? vec3(0.0, 0.5, 0.0) : vec3(0.5, 0.0, 0.0);' : ''}
 #endif
 }`;
+  /* WHAT LIES WHERE, SORTED. One program that knew every kind of thing paid for all of them at every point: the card works on some thirty points at a time, and where grass, earth and boards lay among one another each point
+     waited for all three. So the points are sorted first, by the depth test, and each sort is drawn by a program that knows nothing else: 1 what is solid, 2 blades, 3 herbs, ferns and litter, 4 the rest (puddles, flames, linen).
+     The numbers are the same to the last bit; the bits held fast in PLATE_PART (kind &= 3) let the compiler drop what cannot happen. Whoever looks at the light through SK.SHOW and its like gets the one program for all */
+  SK.PLATE_AT = [0, 0.125, 0.25, 0.5, 0.75];
+  SK.GLSL_PLATE_SORT = () => `
+uniform mediump sampler2D uG0, uG2; uniform vec4 uLoom; ${SK.GLSL_SPOT}
+out vec4 outColor;
+void main(){
+  ivec2 p = sk_spot(); outColor = vec4(0.0); gl_FragDepth = 1.0; if (texelFetch(uG0, p, 0).a <= 0.0) return; vec4 c = texelFetch(uG2, p, 0); int kind = int(c.a * 255.0 + 0.5) & 15;
+  gl_FragDepth = kind <= 3 ? (c.g > 0.0 ? ${SK.PLATE_AT[4]} : ${SK.PLATE_AT[1]}) : kind == 4 || kind == 5 ? ${SK.PLATE_AT[2]} : kind >= 8 ? ${SK.PLATE_AT[3]} : ${SK.PLATE_AT[4]};
+}`;
+  SK.GLSL_PLATE_PART = (part) => `#define PLATE_PART ${part}\n` + ['uShow', 'uSwap', 'uCheck'].reduce((s, u) => s.replace(new RegExp('(uniform [^;]*)\\b' + u + '\\b'), '$1' + u + '_').replace(new RegExp('\\b' + u + '\\b', 'g'), '0'), SK.GLSL_PLATE_LIGHT());
   /* THE SUN BY ITSELF. Whether the sun reaches a point hardly changes from one picture to the next, and it was asked from the beginning every time, up to seventeen looks at the maps. Now the answer is kept, in a sheet of
      its own at the points the loom works at, and looked for again where the point lay in the last picture (as far off, the same sort of thing, the wind's doing taken back). Then
        what is turned from the sun       is not asked at all; leaves and blades always count as turned to it, for it shines through them

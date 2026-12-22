@@ -27,5 +27,6 @@
   /* Profiling hooks only (?perf=name,name or SK.perf('name', true)). Nothing here runs unless a key is set; rendering is unchanged when SK.PERF is empty. */
   SK.PERF = {};
   for (const k of (q.get('perf') || '').split(',').filter(Boolean)) SK.PERF[k] = true;
+  if (SK.PERF.partSoft) SK.PARTSOFT = 1;
   SK.perf = (k, on = true) => { if (on) SK.PERF[k] = true; else delete SK.PERF[k]; return !!SK.PERF[k]; };
 })();

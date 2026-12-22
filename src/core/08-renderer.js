@@ -585,7 +585,7 @@ void main(){
       softly(unit, dress) {
         const p = programs.soft; p.use(); engine.bindFrame(p); dress(p); gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); if (!full) full = gl.createVertexArray(); gl.bindVertexArray(full);
         targets.plates.forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + unit + i); gl.bindTexture(gl.TEXTURE_2D, t); }); gl.activeTexture(gl.TEXTURE0 + unit + 3); gl.bindTexture(gl.TEXTURE_2D, targets.resolve.depth);
-        nooks.bind(p); p.set('uG0', unit).set('uG1', unit + 1).set('uG2', unit + 2).set('uGZ', unit + 3).set('uLoom', [2, 2, 0, 0]); gl.bindFramebuffer(gl.FRAMEBUFFER, targets.softFbo); gl.viewport(0, 0, targets.tw, targets.th); gl.drawArrays(gl.TRIANGLES, 0, 3);
+        nooks.bind(p); p.set('uG0', unit).set('uG1', unit + 1).set('uG2', unit + 2).set('uGZ', unit + 3).set('uLoom', [2, 2, 0, 0]); gl.bindFramebuffer(gl.FRAMEBUFFER, targets.softFbo); gl.viewport(0, 0, targets.tw, targets.th); if (SK.SOFTTEST === 3) { gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, 1, 1); } gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.SCISSOR_TEST);
         nooks.unbind(); for (let i = 0; i < 4; i++) { gl.activeTexture(gl.TEXTURE0 + unit + i); gl.bindTexture(gl.TEXTURE_2D, null); } gl.viewport(0, 0, size[0], size[1]); gl.bindVertexArray(null); gl.bindFramebuffer(gl.FRAMEBUFFER, targets.msaa); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
       },
       light(program, unit, skip, boxes, more) {
@@ -735,8 +735,8 @@ void main(){
           const back = SK.m4.invert(backVP, frame.viewProj), [with_, plain] = lighting.about(frame.viewProj, size[0], size[1]);
           const own_ = engine.sunOwn(11); mark('light'); const L_ = own_ ? sunPrograms().light : programs.light;
           const feet_ = (p) => { const f = SK.GROUND && SK.GROUND.relief; gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, f ? f.tex : null); p.set('uFeet', 8).set('uFeetAt', f && !SK.NOFEET ? f.at : [1e9, 1e9, 1e9, 1e9]); };
-          const soft_ = !own_ && !SK.NOSOFT && engine.loom()[0] === 1 && !(SK.CHECK || SK.SHOW || SK.SWAP); if (soft_) engine.softly(11, (p) => { p.set('uBack', back); feet_(p); });
-          [[L_[1], with_, plain.length], [L_[0], plain, 0]].forEach(([p, boxes, more]) => { if (!boxes.length) return; p.use(); engine.bindFrame(p); p.set('uBack', back); if (own_) { gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, targets.suns[0].tex); p.set('uSunSeen', 9); } feet_(p); p.set('uSoft', 10).set('uSoftOn', soft_ ? 1 : 0).set('uDeep', [frame.proj[10], frame.proj[14]]); gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D_ARRAY, soft_ ? targets.soft : null); engine.light(p, 11, false, boxes, more); });
+          const soft_ = !own_ && !SK.NOSOFT && engine.loom()[0] === 1 && !(SK.CHECK || SK.SHOW || SK.SWAP); if (soft_ && SK.SOFTTEST !== 2) engine.softly(11, (p) => { p.set('uBack', back); feet_(p); });
+          [[L_[1], with_, plain.length], [L_[0], plain, 0]].forEach(([p, boxes, more]) => { if (!boxes.length) return; p.use(); engine.bindFrame(p); p.set('uBack', back); if (own_) { gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, targets.suns[0].tex); p.set('uSunSeen', 9); } feet_(p); p.set('uSoft', 10).set('uSoftOn', soft_ && SK.SOFTTEST !== 1 ? 1 : 0).set('uDeep', [frame.proj[10], frame.proj[14]]); gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D_ARRAY, soft_ ? targets.soft : null); engine.light(p, 11, false, boxes, more); });
           gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D_ARRAY, textures.foliage);
         }
         yield PARTS.light; engine.again(false);
