@@ -86,7 +86,8 @@ const myTurn = () => {
   process.on('exit', () => { try { if (Number(readFileSync(join(LOCK, 'pid'), 'utf8')) === process.pid) rmSync(LOCK, { recursive: true, force: true }); } catch {} });
 }
 await serveSelf();
-const BIN = `${homedir()}/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
+/* CHROME=<path> names another browser. Without Playwright's own build the Chrome of this computer is taken, with a fresh profile of its own like the other */
+const BIN = process.env.CHROME || [`${homedir()}/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((f) => existsSync(f));
 const profile = join(tmpdir(), 'lh3-chrome-' + process.pid);
 const args = ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--mute-audio'];
 if (!plan.softwareGL) args.push('--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-gpu-rasterization');
